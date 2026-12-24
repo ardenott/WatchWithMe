@@ -1,32 +1,24 @@
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
 
-export function useSocket({ sessionCode, userToken, onUsers, onMatch, onEnded }) {
-  const socketRef = useRef(null);
+/**
+ * Subscribe to a session. `handlers` maps event names to callbacks; `connect`
+ * fires on every (re)connection so the caller can catch up on missed events.
+ */
+export function useSocket(sessionCode, userToken, handlers) {
+  const latest = useRef(handlers);
+  latest.current = handlers;
 
   useEffect(() => {
     if (!sessionCode || !userToken) return;
-
     const socket = io({ transports: ['websocket', 'polling'] });
-    socketRef.current = socket;
 
     socket.on('connect', () => {
       socket.emit('session:join', { sessionCode, userToken });
+      latest.current.connect?.();
     });
+    socket.onAny((event, payload) => latest.current[event]?.(payload));
 
-    socket.on('session:users', ({ users }) => onUsers?.(users));
-    socket.on('session:match', ({ movie }) => onMatch?.(movie));
-    socket.on('session:ended', () => onEnded?.());
-
-    return () => {
-      socket.disconnect();
-      socketRef.current = null;
-    };
+    return () => socket.disconnect();
   }, [sessionCode, userToken]);
-
-  const emit = useCallback((event, data) => {
-    socketRef.current?.emit(event, data);
-  }, []);
-
-  return { emit };
 }

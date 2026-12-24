@@ -1,28 +1,28 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { auth, admin } from '../api/index.js';
+import { account as accountApi, auth, admin } from '../api/index.js';
 
 const AppContext = createContext(null);
 
 export function AppProvider({ children }) {
   const [plexConfigured, setPlexConfigured] = useState(false);
-  const [serverName, setServerName] = useState(null);
-  const [movieCount, setMovieCount] = useState(0);
+  const [statusFailed, setStatusFailed] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [adminLoggedIn, setAdminLoggedIn] = useState(false);
+  const [account, setAccount] = useState(null); // { isAdmin, name } once signed in
   const [hasAdminPassword, setHasAdminPassword] = useState(false);
   const [toasts, setToasts] = useState([]);
 
   const checkStatus = useCallback(async () => {
     try {
-      const [plexData, adminData] = await Promise.all([auth.status(), admin.status()]);
+      const [plexData, adminData, accountData] = await Promise.all([auth.status(), admin.status(), accountApi.get()]);
       setPlexConfigured(plexData.configured);
-      setServerName(plexData.serverName);
-      setAdminLoggedIn(adminData.loggedIn);
+      setAccount(accountData.account);
       setHasAdminPassword(adminData.hasPassword);
+      setStatusFailed(false);
     } catch {
       setPlexConfigured(false);
-      setAdminLoggedIn(false);
+      setAccount(null);
       setHasAdminPassword(false);
+      setStatusFailed(true);
     } finally {
       setLoading(false);
     }
@@ -30,13 +30,13 @@ export function AppProvider({ children }) {
 
   useEffect(() => { checkStatus(); }, [checkStatus]);
 
-  const handleAdminLogout = useCallback(async () => {
-    await admin.logout();
-    setAdminLoggedIn(false);
+  const handleLogout = useCallback(async () => {
+    await Promise.all([admin.logout(), accountApi.logout()]);
+    setAccount(null);
   }, []);
 
   const showToast = useCallback((message) => {
-    const id = Date.now();
+    const id = `${Date.now()}-${Math.random()}`;
     setToasts(t => [...t, { id, message }]);
     setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 3000);
   }, []);
@@ -44,14 +44,13 @@ export function AppProvider({ children }) {
   return (
     <AppContext.Provider value={{
       plexConfigured,
-      serverName,
-      movieCount,
-      setMovieCount,
+      statusFailed,
       loading,
-      adminLoggedIn,
+      account,
+      adminLoggedIn: !!account?.isAdmin,
       hasAdminPassword,
       checkStatus,
-      handleAdminLogout,
+      handleLogout,
       showToast,
       toasts,
     }}>

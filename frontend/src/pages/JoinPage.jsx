@@ -1,14 +1,16 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { sessions } from '../api/index.js';
+import { Stripes } from '../components/Icon.jsx';
 import { useApp } from '../context/AppContext.jsx';
+import { getSavedName, getToken, saveName, saveToken } from '../utils/session.js';
 
 export function JoinPage() {
   const { code } = useParams();
   const navigate = useNavigate();
   const { showToast } = useApp();
 
-  const [name, setName] = useState('');
+  const [name, setName] = useState(getSavedName);
   const [joining, setJoining] = useState(false);
   const [session, setSession] = useState(null);
   const [error, setError] = useState(null);
@@ -19,15 +21,19 @@ export function JoinPage() {
     if (!upperCode) return;
 
     // Check if we already have a token for this session
-    const existingToken = localStorage.getItem(`session_token_${upperCode}`);
-    if (existingToken) {
-      navigate(`/session/${upperCode}`);
+    if (getToken(upperCode)) {
+      navigate(`/session/${upperCode}`, { replace: true });
       return;
     }
 
     sessions.get(upperCode)
-      .then(data => setSession(data))
-      .catch(() => setError('Session not found or has ended.'));
+      .then(data => {
+        if (['matched', 'ended'].includes(data.status)) setError('This session has already ended.');
+        else setSession(data);
+      })
+      .catch(err => setError(err.status === 404
+        ? 'Check the code and try again.'
+        : err.message || 'Could not reach the server.'));
   }, [upperCode]);
 
   const handleJoin = async () => {
@@ -38,8 +44,8 @@ export function JoinPage() {
     setJoining(true);
     try {
       const data = await sessions.join(upperCode, name.trim());
-      localStorage.setItem(`session_token_${upperCode}`, data.userToken);
-      localStorage.setItem(`session_user_${upperCode}`, name.trim());
+      saveToken(upperCode, data.userToken);
+      saveName(name.trim());
       navigate(`/session/${upperCode}`);
     } catch (err) {
       showToast(err.message || 'Failed to join session');
@@ -55,11 +61,11 @@ export function JoinPage() {
     return (
       <div className="join-page">
         <div className="join-card">
-          <div className="join-icon">😕</div>
-          <h2 style={{ marginBottom: '0.5rem' }}>Session Not Found</h2>
-          <p style={{ color: 'var(--text-secondary)', marginBottom: '1.5rem' }}>{error}</p>
-          <button className="btn btn-secondary btn-full" onClick={() => navigate('/')}>
-            Go Home
+          <Stripes />
+          <h1>Can't join</h1>
+          <p className="hint">{error}</p>
+          <button className="btn btn-secondary btn-full" onClick={() => navigate('/join')}>
+            Enter another code
           </button>
         </div>
       </div>
@@ -69,29 +75,19 @@ export function JoinPage() {
   return (
     <div className="join-page">
       <div className="join-card">
-        <div className="join-icon">🎬</div>
-        <h2 style={{ marginBottom: '0.25rem' }}>Join Session</h2>
-        <p style={{ color: 'var(--text-secondary)', marginBottom: '1.5rem', fontSize: '0.9rem' }}>
-          {session ? `${session.users?.length || 0} people in this session` : 'Loading...'}
+        <Stripes />
+        <h1>Join session</h1>
+        <div className="label-code">{upperCode}</div>
+        <p className="hint">
+          {session
+            ? `${session.userCount} ${session.userCount === 1 ? 'person' : 'people'} here, ${session.totalMovies.toLocaleString()} movies to swipe through`
+            : 'Loading…'}
         </p>
-
-        <div className="join-code-display">
-          <div className="session-code">
-            {upperCode?.split('').map((char, i) => (
-              <div key={i} className="session-code-char">{char}</div>
-            ))}
-          </div>
-        </div>
-
-        {session?.totalMovies && (
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginBottom: '1.5rem' }}>
-            {session.totalMovies} movies to swipe through
-          </p>
-        )}
 
         <div className="form-group">
           <input
-            className="form-input"
+            className="form-input handwritten"
+            aria-label="Your name"
             placeholder="Enter your name"
             value={name}
             onChange={e => setName(e.target.value)}
@@ -104,9 +100,9 @@ export function JoinPage() {
         <button
           className="btn btn-primary btn-lg btn-full"
           onClick={handleJoin}
-          disabled={joining || !name.trim()}
+          disabled={joining || !session || !name.trim()}
         >
-          {joining ? 'Joining...' : 'Join Session →'}
+          {joining ? 'Joining…' : 'Join session'}
         </button>
       </div>
     </div>

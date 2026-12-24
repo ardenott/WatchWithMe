@@ -1,6 +1,20 @@
-export function imageUrl(thumb, w = 400, h = 600) {
+// Sizes the image proxy accepts. Keep in step with backend/src/routes/proxy.js
+export const POSTER_SIZES = {
+  card: [400, 600],
+  match: [300, 450],
+  tiny: [88, 132],
+};
+
+export function imageUrl(thumb, size = 'card') {
   if (!thumb) return null;
+  const [w, h] = POSTER_SIZES[size];
   return `/api/proxy/image?path=${encodeURIComponent(thumb)}&w=${w}&h=${h}`;
+}
+
+/** Critic rating, or the audience rating when there isn't one. */
+export function formatRating(movie) {
+  const rating = movie?.rating ?? movie?.audience_rating;
+  return rating ? `rated ${rating.toFixed(1)}` : null;
 }
 
 export function formatDuration(minutes) {

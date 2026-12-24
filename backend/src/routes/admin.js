@@ -5,15 +5,14 @@ import {
   hashPassword,
   verifyPassword,
   setAdminCredentials,
-  setAdminSessionToken,
-  generateSessionToken,
+  createAdminSession,
+  deleteAdminSession,
 } from '../db/index.js';
-import { getCookie } from '../middleware/requireAdmin.js';
-import { timingSafeEqual } from 'crypto';
+import { ADMIN_COOKIE, getCookie, isAdminRequest } from '../middleware/requireAdmin.js';
 
 const router = Router();
 
-const COOKIE_NAME = 'watchwithme_admin';
+export const ADMIN_SESSION_SECONDS = 7 * 24 * 60 * 60;
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -24,38 +23,24 @@ const loginLimiter = rateLimit({
 });
 
 function setAuthCookie(res, token, req) {
-  res.cookie(COOKIE_NAME, token, {
+  res.cookie(ADMIN_COOKIE, token, {
     httpOnly: true,
     secure: req.secure,
     sameSite: 'strict',
-    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+    maxAge: ADMIN_SESSION_SECONDS * 1000,
     path: '/',
   });
 }
 
 function clearAuthCookie(res) {
-  res.clearCookie(COOKIE_NAME, { path: '/' });
-}
-
-function isLoggedIn(req) {
-  const token = getCookie(req, COOKIE_NAME);
-  if (!token) return false;
-  const config = getAdminCredentials();
-  if (!config?.admin_session_token) return false;
-  try {
-    const a = Buffer.from(token);
-    const b = Buffer.from(config.admin_session_token);
-    return a.length === b.length && timingSafeEqual(a, b);
-  } catch {
-    return false;
-  }
+  res.clearCookie(ADMIN_COOKIE, { path: '/' });
 }
 
 // GET /api/admin/status
 router.get('/status', (req, res) => {
   const config = getAdminCredentials();
   res.json({
-    loggedIn: isLoggedIn(req),
+    loggedIn: isAdminRequest(req),
     hasPassword: !!(config?.admin_password_hash),
   });
 });
@@ -77,11 +62,13 @@ router.post('/setup', loginLimiter, async (req, res) => {
 
   try {
     const hash = await hashPassword(password);
+    // Hashing is async: re-check so two simultaneous setups can't both succeed
+    if (getAdminCredentials()?.admin_password_hash) {
+      return res.status(403).json({ error: 'Admin credentials already set' });
+    }
     setAdminCredentials(username.trim(), hash);
 
-    const token = generateSessionToken();
-    setAdminSessionToken(token);
-    setAuthCookie(res, token, req);
+    setAuthCookie(res, createAdminSession(ADMIN_SESSION_SECONDS), req);
 
     res.json({ message: 'Admin account created' });
   } catch (err) {
@@ -98,7 +85,7 @@ router.post('/login', loginLimiter, async (req, res) => {
   }
 
   const { username, password } = req.body;
-  if (!username || !password) {
+  if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
     return res.status(400).json({ error: 'Username and password required' });
   }
 
@@ -110,9 +97,7 @@ router.post('/login', loginLimiter, async (req, res) => {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
-    const token = generateSessionToken();
-    setAdminSessionToken(token);
-    setAuthCookie(res, token, req);
+    setAuthCookie(res, createAdminSession(ADMIN_SESSION_SECONDS), req);
 
     res.json({ message: 'Logged in' });
   } catch (err) {
@@ -123,7 +108,8 @@ router.post('/login', loginLimiter, async (req, res) => {
 
 // POST /api/admin/logout
 router.post('/logout', (req, res) => {
-  setAdminSessionToken(null);
+  const token = getCookie(req, ADMIN_COOKIE);
+  if (token) deleteAdminSession(token);
   clearAuthCookie(res);
   res.json({ message: 'Logged out' });
 });

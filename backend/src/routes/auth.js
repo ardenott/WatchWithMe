@@ -8,11 +8,12 @@ import {
   getLibraries,
 } from '../services/plex.js';
 import {
+  deleteAllUserSessions,
   getPlexConfig,
   updatePlexConfig,
-  upsertMovies,
 } from '../db/index.js';
-import { fetchAllMovies as fetchMovies } from '../services/plex.js';
+import { startSync } from '../services/librarySync.js';
+import { endAllSessions } from '../services/sessionState.js';
 import { requireAdmin } from '../middleware/requireAdmin.js';
 
 const router = Router();
@@ -23,7 +24,6 @@ router.get('/status', (req, res) => {
   res.json({
     configured: !!(config?.auth_token && config?.server_url),
     serverName: config?.server_name || null,
-    hasCachedMovies: false, // updated by /api/movies/count
   });
 });
 
@@ -89,6 +89,12 @@ router.post('/server', requireAdmin, async (req, res) => {
       return res.status(400).json({ error: 'Could not connect to Plex server' });
     }
 
+    // Movie IDs are only unique within one server, so live sessions can't carry over
+    if (config.machine_identifier && config.machine_identifier !== machineIdentifier) {
+      endAllSessions();
+      deleteAllUserSessions();
+    }
+
     updatePlexConfig({
       server_url: serverUrl,
       machine_identifier: machineIdentifier,
@@ -120,7 +126,7 @@ router.post('/library', requireAdmin, async (req, res) => {
     updatePlexConfig({ library_section_id: String(librarySectionId) });
 
     // Trigger background sync
-    syncLibrary(config.server_url, config.auth_token, librarySectionId);
+    startSync();
 
     res.json({ message: 'Library selected, sync started' });
   } catch (err) {
@@ -141,16 +147,4 @@ router.post('/logout', requireAdmin, (req, res) => {
   res.json({ message: 'Logged out' });
 });
 
-async function syncLibrary(serverUrl, authToken, sectionId) {
-  try {
-    console.log(`Syncing library section ${sectionId}...`);
-    const movies = await fetchMovies(serverUrl, authToken, sectionId);
-    upsertMovies(movies);
-    console.log(`Synced ${movies.length} movies`);
-  } catch (err) {
-    console.error('Library sync failed:', err.message);
-  }
-}
-
-export { syncLibrary };
 export default router;

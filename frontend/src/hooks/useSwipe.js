@@ -1,44 +1,48 @@
 import { useRef, useState, useCallback, useEffect } from 'react';
 
 const SWIPE_THRESHOLD = 80;
+const TAP_DISTANCE = 6;
 
-export function useSwipe({ onSwipeLeft, onSwipeRight, disabled = false }) {
+/** `onSwipe(liked)` runs after the exit animation; if it resolves to false the card returns. */
+export function useSwipe({ onSwipe, onTap, disabled = false }) {
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   // 'idle' | 'exiting-right' | 'exiting-left'
   const [exitState, setExitState] = useState('idle');
   const startPos = useRef(null);
   const exitTimerRef = useRef(null);
+  const onSwipeRef = useRef(onSwipe);
+  onSwipeRef.current = onSwipe;
 
   // Clean up any pending swipe timer on unmount
   useEffect(() => () => clearTimeout(exitTimerRef.current), []);
 
-  const getPoint = (e) =>
-    e.touches
-      ? { x: e.touches[0].clientX, y: e.touches[0].clientY }
-      : { x: e.clientX, y: e.clientY };
-
   const triggerSwipe = useCallback(
     (direction) => {
       // Guard: don't re-trigger during an exit animation
-      if (exitState !== 'idle') return;
+      if (disabled || exitState !== 'idle') return;
 
       setExitState(direction === 'right' ? 'exiting-right' : 'exiting-left');
       setIsDragging(false);
 
       // Notify parent after animation completes
-      exitTimerRef.current = setTimeout(() => {
-        if (direction === 'right') onSwipeRight?.();
-        else onSwipeLeft?.();
+      exitTimerRef.current = setTimeout(async () => {
+        const saved = await onSwipeRef.current(direction === 'right');
+        if (!saved) {
+          setOffset({ x: 0, y: 0 });
+          setExitState('idle');
+        }
       }, 400);
     },
-    [exitState, onSwipeLeft, onSwipeRight]
+    [disabled, exitState]
   );
 
   const onStart = useCallback(
     (e) => {
       if (disabled || exitState !== 'idle') return;
-      startPos.current = getPoint(e);
+      if (e.button > 0) return;
+      startPos.current = { x: e.clientX, y: e.clientY };
+      e.currentTarget.setPointerCapture(e.pointerId);
       setIsDragging(true);
     },
     [disabled, exitState]
@@ -46,28 +50,37 @@ export function useSwipe({ onSwipeLeft, onSwipeRight, disabled = false }) {
 
   const onMove = useCallback(
     (e) => {
-      if (!isDragging || !startPos.current) return;
-      e.preventDefault();
-      const pt = getPoint(e);
-      setOffset({ x: pt.x - startPos.current.x, y: pt.y - startPos.current.y });
+      if (!startPos.current) return;
+      setOffset({ x: e.clientX - startPos.current.x, y: e.clientY - startPos.current.y });
     },
-    [isDragging]
+    []
   );
 
-  const onEnd = useCallback(() => {
-    if (!isDragging) return;
-    setIsDragging(false);
+  const onEnd = useCallback((e) => {
+    if (!startPos.current) return;
+    // From the event, not state: a quick flick can end before the last move has rendered
+    const x = e.clientX - startPos.current.x;
+    const y = e.clientY - startPos.current.y;
     startPos.current = null;
+    setIsDragging(false);
 
-    if (Math.abs(offset.x) >= SWIPE_THRESHOLD) {
-      triggerSwipe(offset.x > 0 ? 'right' : 'left');
+    if (Math.abs(x) >= SWIPE_THRESHOLD) {
+      setOffset({ x, y });
+      triggerSwipe(x > 0 ? 'right' : 'left');
     } else {
       // Snap back: reset offset with spring transition
       setOffset({ x: 0, y: 0 });
+      if (Math.hypot(x, y) < TAP_DISTANCE) onTap?.();
     }
-  }, [isDragging, offset.x, triggerSwipe]);
+  }, [onTap, triggerSwipe]);
 
-  const rotation = offset.x * 0.06;
+  const onCancel = useCallback(() => {
+    setIsDragging(false);
+    startPos.current = null;
+    setOffset({ x: 0, y: 0 });
+  }, []);
+
+  const rotation = offset.x * 0.03;
   const likeOpacity = Math.max(0, Math.min(offset.x / SWIPE_THRESHOLD, 1));
   const passOpacity = Math.max(0, Math.min(-offset.x / SWIPE_THRESHOLD, 1));
 
@@ -76,8 +89,8 @@ export function useSwipe({ onSwipeLeft, onSwipeRight, disabled = false }) {
   if (exitState === 'exiting-right' || exitState === 'exiting-left') {
     cardStyle = {
       transform: exitState === 'exiting-right'
-        ? 'translateX(130vw) rotate(25deg)'
-        : 'translateX(-130vw) rotate(-25deg)',
+        ? 'translateX(130vw) rotate(16deg)'
+        : 'translateX(-130vw) rotate(-16deg)',
       opacity: 0,
       transition: 'transform 0.4s cubic-bezier(0.4, 0, 0.8, 1), opacity 0.4s ease',
       pointerEvents: 'none',
@@ -100,19 +113,17 @@ export function useSwipe({ onSwipeLeft, onSwipeRight, disabled = false }) {
 
   return {
     cardStyle,
+    dragX: offset.x,
     likeOpacity,
     passOpacity,
     exitState,
     isDragging,
     triggerSwipe,
     handlers: {
-      onMouseDown: onStart,
-      onMouseMove: onMove,
-      onMouseUp: onEnd,
-      onMouseLeave: onEnd,
-      onTouchStart: onStart,
-      onTouchMove: onMove,
-      onTouchEnd: onEnd,
+      onPointerDown: onStart,
+      onPointerMove: onMove,
+      onPointerUp: onEnd,
+      onPointerCancel: onCancel,
     },
   };
 }

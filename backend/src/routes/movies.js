@@ -1,79 +1,60 @@
 import { Router } from 'express';
 import {
-  getMovies,
-  getMovieByKey,
+  countMovies,
   getMoviesLastCached,
   getDistinctGenres,
   getDistinctContentRatings,
-  upsertMovies,
   getPlexConfig,
 } from '../db/index.js';
-import { fetchAllMovies } from '../services/plex.js';
+import { requireAdmin } from '../middleware/requireAdmin.js';
+import { getSyncState, startSync } from '../services/librarySync.js';
+import { refreshWatched } from '../services/watched.js';
+import { sanitizeFilters } from '../utils/filters.js';
 
 const router = Router();
 
-// GET /api/movies - Get movies with optional filters
-router.get('/', (req, res) => {
-  const config = getPlexConfig();
-  if (!config?.auth_token) {
-    return res.status(401).json({ error: 'Plex not configured' });
+// GET /api/movies/count - Count cached movies. `filters` is optional JSON.
+router.get('/count', (req, res) => {
+  let filters = {};
+  if (req.query.filters) {
+    try {
+      filters = sanitizeFilters(JSON.parse(req.query.filters));
+    } catch {
+      return res.status(400).json({ error: 'Invalid filters' });
+    }
   }
-
-  const filters = {
-    genres: req.query.genres ? req.query.genres.split(',') : null,
-    decades: req.query.decades ? req.query.decades.split(',') : null,
-    minRating: req.query.minRating ? parseFloat(req.query.minRating) : null,
-    contentRatings: req.query.contentRatings ? req.query.contentRatings.split(',') : null,
-    excludeWatched: req.query.excludeWatched === 'true',
-  };
-
-  const movies = getMovies(filters);
-  res.json({ movies, total: movies.length });
+  res.json({ count: countMovies(filters, req.account.userId), lastCached: getMoviesLastCached() });
 });
 
-// GET /api/movies/count - Get count of cached movies
-router.get('/count', (req, res) => {
-  const movies = getMovies();
-  const lastCached = getMoviesLastCached();
-  res.json({ count: movies.length, lastCached });
+// GET /api/movies/watched - Refresh the caller's watch history and say if it can be used
+router.get('/watched', async (req, res) => {
+  const { isAdmin, userId } = req.account;
+  res.json({ available: isAdmin || await refreshWatched(userId) });
 });
 
 // GET /api/movies/genres - Get distinct genres
 router.get('/genres', (req, res) => {
-  const genres = getDistinctGenres();
-  res.json({ genres });
+  res.json({ genres: getDistinctGenres() });
 });
 
 // GET /api/movies/content-ratings - Get distinct content ratings
 router.get('/content-ratings', (req, res) => {
-  const ratings = getDistinctContentRatings();
-  res.json({ ratings });
+  res.json({ ratings: getDistinctContentRatings() });
 });
 
-// GET /api/movies/:key - Get a single movie
-router.get('/:key', (req, res) => {
-  const movie = getMovieByKey(req.params.key);
-  if (!movie) return res.status(404).json({ error: 'Movie not found' });
-  res.json({ movie });
+// GET /api/movies/sync - Progress of the current or most recent sync
+router.get('/sync', requireAdmin, (req, res) => {
+  res.json(getSyncState());
 });
 
 // POST /api/movies/sync - Re-sync the Plex library
-router.post('/sync', async (req, res) => {
+router.post('/sync', requireAdmin, (req, res) => {
   const config = getPlexConfig();
   if (!config?.auth_token || !config?.server_url || !config?.library_section_id) {
     return res.status(400).json({ error: 'Plex not fully configured' });
   }
-
-  res.json({ message: 'Sync started' });
-
-  // Run sync asynchronously
-  try {
-    const movies = await fetchAllMovies(config.server_url, config.auth_token, config.library_section_id);
-    upsertMovies(movies);
-    console.log(`Re-synced ${movies.length} movies`);
-  } catch (err) {
-    console.error('Sync failed:', err.message);
-  }
+  if (getSyncState().status !== 'running') startSync();
+  res.json(getSyncState());
 });
 
 export default router;

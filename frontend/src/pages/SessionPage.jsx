@@ -1,300 +1,341 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { sessions } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
 import { useSocket } from '../hooks/useSocket.js';
-import { MovieCard, StackCard, SwipeActions } from '../components/SwipeCard.jsx';
+import { Icon } from '../components/Icon.jsx';
+import { Lobby } from '../components/Lobby.jsx';
 import { MatchScreen } from '../components/MatchScreen.jsx';
+import { Participants } from '../components/Participants.jsx';
+import { Results } from '../components/Results.jsx';
+import { useCopyInvite } from '../components/ShareSession.jsx';
+import { MovieCard, StackCard, SwipeActions } from '../components/SwipeCard.jsx';
+import { formatDuration, formatRating } from '../utils/movie.js';
+import { clearToken, getToken, saveToken } from '../utils/session.js';
 
-const PRELOAD_AHEAD = 15;
+const PAGE_SIZE = 15;
+const LOAD_AHEAD = 6;
 
-function SessionCodeBadge({ code, shareUrl, showToast }) {
-  const [copied, setCopied] = useState(false);
-  const copy = () => {
-    const url = shareUrl || `${window.location.origin}/join/${code}`;
-    navigator.clipboard.writeText(url).then(() => {
-      setCopied(true);
-      showToast('Link copied!');
-      setTimeout(() => setCopied(false), 2000);
-    });
-  };
-  return (
-    <button className="users-pill" onClick={copy}>
-      <span style={{ fontWeight: 800, letterSpacing: '0.1em', color: 'var(--accent-light)' }}>
-        {code}
-      </span>
-      <span style={{ fontSize: '0.8rem' }}>{copied ? '✓' : '⎘'}</span>
-    </button>
-  );
-}
+const isOver = (status) => status === 'matched' || status === 'ended';
 
 export function SessionPage() {
-  const { code } = useParams();
-  const location = useLocation();
+  const code = useParams().code.toUpperCase();
+  // Remount per session so no state leaks when moving to the next one
+  return <SessionView key={code} code={code} />;
+}
+
+function SessionView({ code }) {
   const navigate = useNavigate();
   const { showToast } = useApp();
+  const copyInvite = useCopyInvite(code);
 
-  const upperCode = code?.toUpperCase();
-  const userToken = localStorage.getItem(`session_token_${upperCode}`);
-  const userName = localStorage.getItem(`session_user_${upperCode}`);
-
-  const [movieQueue, setMovieQueue] = useState([]);
+  const [userToken, setUserToken] = useState(() => getToken(code));
+  const [info, setInfo] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [movies, setMovies] = useState({}); // deck position -> movie
+  const [moviesFailed, setMoviesFailed] = useState(false);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [users, setUsers] = useState([]);
-  const [matchedMovie, setMatchedMovie] = useState(null);
   const [showUsers, setShowUsers] = useState(false);
-  const [totalMovies, setTotalMovies] = useState(0);
-  const [fetchedUpTo, setFetchedUpTo] = useState(0);
-  const [allFetched, setAllFetched] = useState(false);
-  // swiping prevents duplicate API calls during animation
-  const [swiping, setSwiping] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [turnedIndex, setTurnedIndex] = useState(null); // deck position whose box shows its back
 
   const cardRef = useRef(null);
   const fetchingRef = useRef(false);
-  const isAdmin = localStorage.getItem(`session_admin_${upperCode}`) === '1';
-  const shareUrl = location.state?.shareUrl;
+  const swipingRef = useRef(false);
+  const leavingRef = useRef(false);
+  const movesRef = useRef(0); // swipes and undos made here, to spot out-of-date replies
 
-  // Redirect if no token
-  useEffect(() => {
-    if (!userToken) navigate(`/join/${upperCode}`);
-  }, [userToken, upperCode]);
+  const update = useCallback((changes) => setInfo(i => i && { ...i, ...changes }), []);
 
-  // Load session on mount
-  useEffect(() => {
-    if (!userToken) return;
-    sessions.get(upperCode).then(data => {
-      setUsers(data.users || []);
-      setTotalMovies(data.totalMovies || 0);
-      if (data.matchedMovie) {
-        setMatchedMovie(data.matchedMovie);
-        setLoading(false);
-      } else {
-        loadMovies(0);
-      }
-    }).catch(() => {
-      showToast('Failed to load session');
-      navigate('/');
-    });
-  }, [upperCode, userToken]);
-
-  const loadMovies = useCallback(async (start) => {
-    if (fetchingRef.current) return;
-    fetchingRef.current = true;
+  const refresh = useCallback(async () => {
+    if (leavingRef.current) return;
+    const moves = movesRef.current;
     try {
-      const data = await sessions.getMovies(upperCode, start, PRELOAD_AHEAD, userToken);
-      setMovieQueue(prev => {
-        const next = [...prev];
-        data.movies.forEach((m, i) => { next[start + i] = m; });
-        return next;
-      });
-      setFetchedUpTo(start + data.movies.length);
-      if (!data.hasMore) setAllFetched(true);
+      const data = await sessions.get(code, userToken);
+      if (!data.me) {
+        if (userToken) {
+          clearToken(code);
+          setUserToken(null);
+          return;
+        }
+        if (data.isOwner && !isOver(data.status)) {
+          // The host, on a device that hasn't opened this session before
+          const host = await sessions.host(code);
+          saveToken(code, host.userToken);
+          setUserToken(host.userToken);
+          return;
+        }
+        if (!data.users) {
+          navigate(`/join/${code}`, { replace: true });
+          return;
+        }
+      }
+      setFailed(false);
+      setInfo(data);
+      if (data.me && !swipingRef.current && moves === movesRef.current) setCurrentIndex(data.me.currentIndex);
     } catch (err) {
-      console.error('Failed to load movies:', err);
-    } finally {
-      fetchingRef.current = false;
-      setLoading(false);
+      if (err.status === 404) navigate(`/join/${code}`, { replace: true });
+      else setFailed(true);
     }
-  }, [upperCode, userToken]);
+  }, [code, userToken, navigate]);
 
-  // Preload more as user progresses
-  useEffect(() => {
-    if (currentIndex + 6 >= fetchedUpTo && !allFetched) {
-      loadMovies(fetchedUpTo);
-    }
-  }, [currentIndex, fetchedUpTo, allFetched, loadMovies]);
+  useEffect(() => { refresh(); }, [refresh]);
 
-  /**
-   * Called AFTER the card's swipe animation completes (via onLike/onPass props).
-   * Makes the API call then advances the index so React remounts a fresh card.
-   */
-  const handleSwipe = useCallback(async (liked) => {
-    const movie = movieQueue[currentIndex];
-    if (!movie || swiping) return;
-
-    setSwiping(true);
+  const goToNext = useCallback(async (nextCode) => {
+    if (getToken(nextCode)) return navigate(`/session/${nextCode}`);
     try {
-      const result = await sessions.swipe(upperCode, {
-        userToken,
-        movieKey: movie.plex_rating_key,
-        liked,
-      });
-
-      if (result.match) {
-        setMatchedMovie(result.match);
-      } else {
-        // Advancing currentIndex causes MovieCard to remount via key={currentIndex}
-        setCurrentIndex(i => i + 1);
-      }
+      const { userToken: token } = await sessions.join(nextCode, info.me.name);
+      saveToken(nextCode, token);
+      navigate(`/session/${nextCode}`);
     } catch {
-      showToast('Connection issue — swipe not recorded');
-    } finally {
-      setSwiping(false);
+      navigate(`/join/${nextCode}`);
     }
-  }, [movieQueue, currentIndex, upperCode, userToken, swiping]);
+  }, [info, navigate]);
 
-  /**
-   * Action buttons only trigger the card animation.
-   * The onLike/onPass callbacks handle the API call after the animation finishes.
-   */
-  const handleLike = useCallback(() => {
-    cardRef.current?.triggerSwipe('right');
-  }, []);
-
-  const handlePass = useCallback(() => {
-    cardRef.current?.triggerSwipe('left');
-  }, []);
-
-  // Socket for real-time events
-  useSocket({
-    sessionCode: upperCode,
-    userToken,
-    onUsers: setUsers,
-    onMatch: (movie) => setMatchedMovie(movie),
-    onEnded: () => { showToast('Session ended by host'); navigate('/'); },
+  useSocket(code, userToken, {
+    connect: refresh,
+    'session:users': ({ users }) => update({ users }),
+    'session:started': () => update({ status: 'active' }),
+    'session:match': ({ movie }) => update({ status: 'matched', matchedMovie: movie }),
+    'session:ended': ({ reason }) => {
+      update({ status: 'ended' });
+      if (reason === 'idle') showToast('Session timed out');
+    },
+    'session:next': ({ code: nextCode }) => {
+      update({ nextCode });
+      if (info?.me && !info.me.isAdmin) goToNext(nextCode);
+    },
   });
 
-  const currentMovie = movieQueue[currentIndex];
-  // Pass next 2 movies so they show as background stack cards
-  const nextMovies = movieQueue.slice(currentIndex + 1, currentIndex + 3).filter(Boolean);
-  const progress = totalMovies > 0 ? currentIndex / totalMovies : 0;
-  const isDone = !matchedMovie && totalMovies > 0 && currentIndex >= totalMovies;
+  // Keep the next few movies loaded, wherever we are in the deck
+  const status = info?.status;
+  const total = info?.totalMovies || 0;
+  let missing = -1;
+  for (let i = currentIndex; i < Math.min(currentIndex + LOAD_AHEAD, total); i++) {
+    if (!movies[i]) { missing = i; break; }
+  }
 
-  if (!userToken) return null;
+  useEffect(() => {
+    if (status !== 'active' || missing < 0 || moviesFailed || fetchingRef.current) return;
+    fetchingRef.current = true;
+    sessions.getMovies(code, missing, PAGE_SIZE, userToken)
+      .then(data => {
+        fetchingRef.current = false;
+        setMovies(prev => {
+          const next = { ...prev };
+          data.movies.forEach((m, i) => { next[missing + i] = m; });
+          return next;
+        });
+      })
+      .catch(err => {
+        fetchingRef.current = false;
+        if (err.status === 409) refresh();
+        else setMoviesFailed(true);
+      });
+  }, [status, missing, moviesFailed, code, userToken, refresh]);
 
-  if (matchedMovie) {
+  /**
+   * Runs once the card has animated away. Returns false if the swipe wasn't
+   * saved, which brings the card back.
+   */
+  const handleSwipe = async (liked) => {
+    const movie = movies[currentIndex];
+    if (!movie || swipingRef.current) return false;
+
+    swipingRef.current = true;
+    movesRef.current++;
+    setBusy(true);
+    try {
+      const { match } = await sessions.swipe(code, userToken, { movieKey: movie.plex_rating_key, liked });
+      if (match) update({ status: 'matched', matchedMovie: match });
+      else setCurrentIndex(currentIndex + 1);
+      return true;
+    } catch (err) {
+      swipingRef.current = false;
+      if (err.status === 409 || err.status === 403) await refresh();
+      else showToast('Connection issue — please swipe again');
+      return false;
+    } finally {
+      swipingRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  const run = async (action) => {
+    setBusy(true);
+    try {
+      await action();
+    } catch (err) {
+      showToast(err.message || 'Something went wrong');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const start = () => run(async () => {
+    await sessions.start(code, userToken);
+    update({ status: 'active' });
+  });
+
+  const undo = () => run(async () => {
+    movesRef.current++;
+    const data = await sessions.undo(code, userToken);
+    setCurrentIndex(data.currentIndex);
+  });
+
+  const pick = (movie) => {
+    if (!window.confirm(`Watch "${movie.title}"? This ends the session.`)) return;
+    run(async () => {
+      const { match } = await sessions.pick(code, userToken, movie.plex_rating_key);
+      update({ status: 'matched', matchedMovie: match });
+    });
+  };
+
+  const exit = () => {
+    if (info.me.isAdmin) {
+      if (!window.confirm('End this session for everyone?')) return;
+      run(async () => {
+        await sessions.end(code, userToken);
+        update({ status: 'ended' });
+      });
+    } else {
+      if (!window.confirm('Leave this session?')) return;
+      run(async () => {
+        await sessions.leave(code, userToken);
+        leavingRef.current = true;
+        clearToken(code);
+        navigate('/');
+      });
+    }
+  };
+
+  if (!info) {
+    return (
+      <div className="loading">
+        {failed ? (
+          <>
+            <span>Couldn't load the session.</span>
+            <button className="btn btn-secondary" onClick={refresh}>Try again</button>
+          </>
+        ) : <div className="spinner" />}
+      </div>
+    );
+  }
+
+  if (isOver(status)) {
     return (
       <MatchScreen
-        movie={matchedMovie}
-        users={users}
-        isAdmin={isAdmin}
-        onPlayAgain={() => navigate('/create')}
+        key={status}
+        code={code}
+        userToken={userToken}
+        info={info}
+        onPlayAgain={() => navigate(`/create?from=${code}`)}
+        onJoinNext={() => (info.me ? goToNext(info.nextCode) : navigate(`/session/${info.nextCode}`))}
+        onHome={() => navigate('/')}
       />
     );
   }
 
-  if (loading) {
-    return (
-      <div className="loading">
-        <div className="spinner" />
-        <span>Loading movies…</span>
-      </div>
-    );
+  if (status === 'waiting') {
+    return <Lobby code={code} info={info} busy={busy} onStart={start} onExit={exit} />;
   }
+
+  const { me, users } = info;
+  const currentMovie = movies[currentIndex];
+  const isDone = currentIndex >= total;
+  const turned = turnedIndex === currentIndex;
+  const turn = () => setTurnedIndex(turned ? null : currentIndex);
+  const stillSwiping = users.filter(u => u.id !== me.id && u.voting && !u.finished).length;
 
   return (
     <div className="swipe-page">
-      {/* Top bar */}
       <div className="swipe-header">
-        {isAdmin && (
-          <button className="users-pill" onClick={() => navigate('/')} aria-label="Home">
-            ← Home
-          </button>
+        {me.isAdmin && (
+          <button className="btn btn-ghost btn-icon" onClick={() => navigate('/')} aria-label="Home"><Icon name="back" weight={3} /></button>
         )}
-
-        <SessionCodeBadge code={upperCode} shareUrl={shareUrl} showToast={showToast} />
-
-        <div className="swipe-progress" style={{ flex: 1, margin: '0 0.75rem' }}>
-          <div className="progress-bar-track">
-            <div className="progress-bar-fill" style={{ width: `${progress * 100}%` }} />
-          </div>
-          <span style={{ flexShrink: 0, fontSize: '0.75rem' }}>
-            {currentIndex}/{totalMovies}
-          </span>
-        </div>
-
-        <button className="users-pill" onClick={() => setShowUsers(v => !v)}>
-          👥 {users.length}
+        <button className="btn btn-ghost swipe-code" onClick={copyInvite} aria-label={`Copy invite link for ${code}`}>
+          {code}<Icon name="copy" size={16} />
+        </button>
+        <span className="swipe-count">{Math.min(currentIndex + 1, total).toLocaleString()} of {total.toLocaleString()}</span>
+        <button className="btn btn-ghost" onClick={() => setShowUsers(v => !v)} aria-expanded={showUsers} aria-label="Participants">
+          <Icon name="people" size={19} />{users.filter(u => u.voting).length}
         </button>
       </div>
 
-      {/* Participants panel */}
       {showUsers && (
-        <div style={{
-          padding: '0.75rem 1.25rem',
-          borderBottom: '1px solid var(--border)',
-          background: 'var(--bg-glass)',
-          backdropFilter: 'blur(20px)',
-          WebkitBackdropFilter: 'blur(20px)',
-        }}>
-          <div className="participants-list">
-            {users.map(user => (
-              <div key={user.id} className="participant-item">
-                <div className="participant-avatar">{user.name[0]?.toUpperCase()}</div>
-                <span className="participant-name">{user.name}</span>
-                {user.isAdmin && <span className="participant-badge">Host</span>}
-                {user.name === userName && <span className="participant-badge">You</span>}
-              </div>
-            ))}
-          </div>
-          {isAdmin && shareUrl && (
-            <div style={{ marginTop: '0.75rem' }}>
-              <div className="share-box">
-                <span className="share-box-url">{shareUrl}</span>
-                <button
-                  className="btn btn-sm btn-secondary"
-                  onClick={() => { navigator.clipboard.writeText(shareUrl); showToast('Link copied!'); }}
-                >
-                  Copy
-                </button>
-              </div>
-            </div>
-          )}
+        <div className="users-panel">
+          <Participants users={users} meId={me.id} />
+          <button className="btn btn-dark btn-full" onClick={exit} disabled={busy}>
+            {me.isAdmin ? 'End session' : 'Leave session'}
+          </button>
         </div>
       )}
 
-      {/* Card deck */}
-      <div className="swipe-deck-area">
-        {isDone ? (
-          <div className="empty-state">
-            <div className="empty-state-icon">🎬</div>
-            <p>You've seen all the movies!</p>
-            <p style={{ marginTop: '0.5rem', fontSize: '0.85rem' }}>
-              Waiting for others to finish swiping…
-            </p>
-          </div>
-        ) : !currentMovie ? (
-          <div className="loading" style={{ height: 'auto' }}>
-            <div className="spinner" />
-          </div>
-        ) : (
-          /*
-           * StackCards live here (outside MovieCard) so they persist across swipes
-           * and their CSS transform transitions play when depth changes.
-           * key={currentIndex} remounts MovieCard on each swipe for a clean useSwipe
-           * state; active-card-scene provides the entrance animation.
-           */
-          <div className="swipe-deck">
-            {nextMovies[1] && (
-              <StackCard key={nextMovies[1].plex_rating_key} movie={nextMovies[1]} depth={1} />
+      {isDone ? (
+        <div className="done-area">
+          <h1>You've seen them all!</h1>
+          <p className="hint">
+            {stillSwiping > 0
+              ? `${stillSwiping} ${stillSwiping === 1 ? 'person is' : 'people are'} still swiping. A match can still happen.`
+              : me.isAdmin ? 'No match. Pick one of the favorites below.' : 'No match. The host can pick a favorite.'}
+          </p>
+          <Results
+            code={code}
+            userToken={userToken}
+            refreshKey={users}
+            onPick={me.isAdmin ? pick : undefined}
+          />
+          <button className="btn btn-secondary btn-full" onClick={undo} disabled={busy}><Icon name="undo" size={20} />Undo last swipe</button>
+        </div>
+      ) : (
+        <>
+          <div className="swipe-deck-area">
+            {currentMovie ? (
+              // The boxes behind stay mounted across swipes, so they glide forward.
+              // The top one remounts for each movie, which resets the drag.
+              <div className="swipe-deck">
+                {[1, 0].map(depth => {
+                  const movie = movies[currentIndex + 1 + depth];
+                  return movie && <StackCard key={movie.plex_rating_key} movie={movie} depth={depth} />;
+                })}
+                <MovieCard
+                  key={currentIndex}
+                  ref={cardRef}
+                  movie={currentMovie}
+                  onSwipe={handleSwipe}
+                  onTurn={turn}
+                  turned={turned}
+                  disabled={busy}
+                />
+              </div>
+            ) : moviesFailed ? (
+              <div className="hint">
+                <p>Couldn't load movies.</p>
+                <button className="btn btn-secondary" onClick={() => setMoviesFailed(false)}>Try again</button>
+              </div>
+            ) : (
+              <div className="spinner" />
             )}
-            {nextMovies[0] && (
-              <StackCard key={nextMovies[0].plex_rating_key} movie={nextMovies[0]} depth={0} />
-            )}
-            <MovieCard
-              key={currentIndex}
-              ref={cardRef}
-              movie={currentMovie}
-              onLike={() => handleSwipe(true)}
-              onPass={() => handleSwipe(false)}
-              disabled={swiping}
+          </div>
+          {currentMovie && (
+            <div className="swipe-caption">
+              <h1>{currentMovie.title}</h1>
+              <p>{[currentMovie.year, formatDuration(currentMovie.duration), formatRating(currentMovie), ...(currentMovie.genres || []).slice(0, 2)].filter(Boolean).join(', ')}</p>
+            </div>
+          )}
+          {currentMovie && (
+            <SwipeActions
+              onLike={() => cardRef.current?.triggerSwipe('right')}
+              onPass={() => cardRef.current?.triggerSwipe('left')}
+              onTurn={turn}
+              turned={turned}
+              onUndo={undo}
+              canUndo={currentIndex > 0}
+              disabled={busy}
             />
-          </div>
-        )}
-      </div>
-
-      {/* Action buttons */}
-      {!isDone && currentMovie && (
-        <SwipeActions
-          onLike={handleLike}
-          onPass={handlePass}
-          onInfo={() => cardRef.current?.triggerFlip?.()}
-          disabled={swiping}
-        />
+          )}
+        </>
       )}
-
-      <div className="safe-bottom" style={{ flexShrink: 0 }} />
     </div>
   );
 }

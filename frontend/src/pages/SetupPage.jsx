@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { auth, movies } from '../api/index.js';
+import { auth, waitForSync } from '../api/index.js';
+import { Stripes } from '../components/Icon.jsx';
 import { useApp } from '../context/AppContext.jsx';
 
 const POLL_INTERVAL = 2000;
@@ -54,12 +55,10 @@ export function SetupPage() {
         if (data.authenticated) {
           clearInterval(pollRef.current);
           sessionStorage.removeItem('plexPinId');
-          if (data.servers?.length === 1) {
-            handleServerSelect(data.servers[0]);
-          } else {
-            setServers(data.servers || []);
-            setStep('servers');
-          }
+          // Show the list even for one server, so a failed connection can be retried
+          setServers(data.servers || []);
+          setStep('servers');
+          if (data.servers?.length === 1) handleServerSelect(data.servers[0]);
         }
       } catch (err) {
         clearInterval(pollRef.current);
@@ -96,15 +95,11 @@ export function SetupPage() {
     setStep('syncing');
     try {
       await auth.saveLibrary(library.key || library.id);
-      // Wait a moment then check movie count
-      setTimeout(async () => {
-        const count = await movies.count();
-        setMovieCount(count.count);
-        await checkStatus();
-        setStep('done');
-      }, 3000);
+      setMovieCount(await waitForSync());
+      await checkStatus();
+      setStep('done');
     } catch (err) {
-      setError(err.message || 'Failed to set library');
+      setError(err.message ? `Sync failed: ${err.message}` : 'Failed to set library');
       setStep('library');
     }
   };
@@ -113,40 +108,22 @@ export function SetupPage() {
 
   return (
     <div className="setup-page">
+      <Stripes />
       {step === 'welcome' && (
         <>
-          <div className="setup-logo">🎬</div>
-          <h1 className="setup-title">WatchWithMe</h1>
-          <p className="setup-subtitle">
+          <h1>WatchWithMe</h1>
+          <p className="hint">
             Connect your Plex library and find the perfect movie to watch together.
           </p>
 
-          <div className="setup-steps">
-            <div className="setup-step">
-              <div className="setup-step-icon">🔐</div>
-              <div className="setup-step-text">
-                <h4>Connect to Plex</h4>
-                <p>Authenticate with your Plex account</p>
-              </div>
-            </div>
-            <div className="setup-step">
-              <div className="setup-step-icon">🗃️</div>
-              <div className="setup-step-text">
-                <h4>Select your library</h4>
-                <p>Choose which movie library to use</p>
-              </div>
-            </div>
-            <div className="setup-step">
-              <div className="setup-step-icon">🃏</div>
-              <div className="setup-step-text">
-                <h4>Start swiping</h4>
-                <p>Create sessions and find your match</p>
-              </div>
-            </div>
-          </div>
+          <ol className="setup-steps">
+            <li><b>Connect to Plex</b> with your Plex account</li>
+            <li><b>Select your library</b> of movies</li>
+            <li><b>Start swiping</b> and find your match</li>
+          </ol>
 
           {error && (
-            <div style={{ color: 'var(--pass)', fontSize: '0.875rem', marginBottom: '1rem', maxWidth: '300px', textAlign: 'center' }}>
+            <div className="error-text">
               {error}
             </div>
           )}
@@ -159,13 +136,13 @@ export function SetupPage() {
 
       {step === 'polling' && (
         <>
-          <div className="spinner" style={{ marginBottom: '1.5rem' }} />
-          <h2 style={{ marginBottom: '0.5rem' }}>Waiting for Plex</h2>
-          <p style={{ color: 'var(--text-secondary)', textAlign: 'center', maxWidth: '280px' }}>
+          <div className="spinner" />
+          <h1>Waiting for Plex</h1>
+          <p className="hint">
             Complete authentication in the Plex window, then come back here.
           </p>
           <button
-            className="btn btn-ghost mt-3"
+            className="btn btn-ghost"
             onClick={() => { clearInterval(pollRef.current); setStep('welcome'); }}
           >
             Cancel
@@ -175,56 +152,51 @@ export function SetupPage() {
 
       {step === 'servers' && (
         <>
-          <h2 style={{ marginBottom: '0.5rem' }}>Choose a Server</h2>
-          <p style={{ color: 'var(--text-secondary)', marginBottom: '1.5rem' }}>
+          <h1>Choose a server</h1>
+          <p className="hint">
             Select the Plex server to use
           </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', width: '100%', maxWidth: '380px' }}>
+          <div className="setup-list">
             {servers.map(server => (
               <button
                 key={server.machineIdentifier}
-                className="card"
-                style={{ cursor: 'pointer', textAlign: 'left', border: '1px solid var(--border)' }}
+                className="btn btn-secondary btn-lg"
                 onClick={() => handleServerSelect(server)}
               >
-                <div style={{ fontWeight: 700 }}>🖥 {server.name}</div>
+                {server.name}
               </button>
             ))}
           </div>
-          {error && <div style={{ color: 'var(--pass)', marginTop: '1rem', fontSize: '0.875rem' }}>{error}</div>}
+          {error && <div className="error-text">{error}</div>}
         </>
       )}
 
       {step === 'library' && (
         <>
-          <h2 style={{ marginBottom: '0.5rem' }}>Choose a Library</h2>
-          <p style={{ color: 'var(--text-secondary)', marginBottom: '1.5rem' }}>
+          <h1>Choose a library</h1>
+          <p className="hint">
             Select your movie library
           </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', width: '100%', maxWidth: '380px' }}>
+          <div className="setup-list">
             {libraries.map(lib => (
               <button
                 key={lib.key}
-                className="card"
-                style={{ cursor: 'pointer', textAlign: 'left', border: '1px solid var(--border)' }}
+                className="btn btn-secondary btn-lg"
                 onClick={() => handleLibrarySelect(lib)}
               >
-                <div style={{ fontWeight: 700 }}>🎬 {lib.title}</div>
-                {lib.count && <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginTop: '0.25rem' }}>
-                  {lib.count} movies
-                </div>}
+                {lib.title}{lib.count ? ` (${lib.count.toLocaleString()} movies)` : ''}
               </button>
             ))}
           </div>
-          {error && <div style={{ color: 'var(--pass)', marginTop: '1rem', fontSize: '0.875rem' }}>{error}</div>}
+          {error && <div className="error-text">{error}</div>}
         </>
       )}
 
       {step === 'syncing' && (
         <>
-          <div className="spinner" style={{ marginBottom: '1.5rem' }} />
-          <h2 style={{ marginBottom: '0.5rem' }}>Syncing Library</h2>
-          <p style={{ color: 'var(--text-secondary)', textAlign: 'center', maxWidth: '280px' }}>
+          <div className="spinner" />
+          <h1>Syncing library</h1>
+          <p className="hint">
             Fetching your movies from Plex. This may take a moment for large libraries.
           </p>
         </>
@@ -232,15 +204,14 @@ export function SetupPage() {
 
       {step === 'done' && (
         <>
-          <div style={{ fontSize: '3rem', marginBottom: '1rem' }}>✅</div>
-          <h2 style={{ marginBottom: '0.5rem' }}>All Set!</h2>
+          <h1>All set!</h1>
           {movieCount !== null && (
-            <p style={{ color: 'var(--text-secondary)', marginBottom: '2rem', textAlign: 'center' }}>
+            <p className="hint">
               Synced {movieCount.toLocaleString()} movies from your Plex library
             </p>
           )}
           <button className="btn btn-primary btn-lg" onClick={handleDone}>
-            Start Watching 🎬
+            Start watching
           </button>
         </>
       )}

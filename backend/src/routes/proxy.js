@@ -3,7 +3,7 @@ import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { getPlexConfig } from '../db/index.js';
+import { getPlexConfig, isKnownImage } from '../db/index.js';
 import { proxyImage } from '../services/plex.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -14,14 +14,20 @@ if (!fs.existsSync(IMAGE_CACHE_DIR)) {
   fs.mkdirSync(IMAGE_CACHE_DIR, { recursive: true });
 }
 
+// Keep in step with POSTER_SIZES in frontend/src/utils/movie.js
+const SIZES = new Set(['400x600', '300x450', '88x132']);
+
 const router = Router();
 
 // GET /api/proxy/image?path=...&w=...&h=...
 router.get('/image', async (req, res) => {
-  const { path: imagePath, w = 300, h = 450 } = req.query;
+  const { path: imagePath, w, h } = req.query;
 
-  if (!imagePath) {
-    return res.status(400).json({ error: 'Missing path parameter' });
+  // Public route: only serve known posters at sizes the app uses, so it can't be
+  // used to fetch arbitrary URLs through Plex or to fill the disk.
+  if (!SIZES.has(`${w}x${h}`)) return res.status(400).json({ error: 'Unsupported size' });
+  if (typeof imagePath !== 'string' || !isKnownImage(imagePath)) {
+    return res.status(404).json({ error: 'Image not found' });
   }
 
   const cacheKey = createHash('sha256').update(`${imagePath}_${w}x${h}`).digest('hex');
