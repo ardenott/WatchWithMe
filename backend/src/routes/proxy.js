@@ -15,7 +15,7 @@ if (!fs.existsSync(IMAGE_CACHE_DIR)) {
 }
 
 // Keep in step with POSTER_SIZES in frontend/src/utils/movie.js
-const SIZES = new Set(['400x600', '300x450', '120x180', '88x132']);
+const SIZES = new Set(['400x600', '300x450', '88x132']);
 
 const router = Router();
 

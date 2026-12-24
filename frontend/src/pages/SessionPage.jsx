@@ -3,12 +3,14 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { sessions } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
 import { useSocket } from '../hooks/useSocket.js';
+import { Icon } from '../components/Icon.jsx';
 import { Lobby } from '../components/Lobby.jsx';
 import { MatchScreen } from '../components/MatchScreen.jsx';
 import { Participants } from '../components/Participants.jsx';
 import { Results } from '../components/Results.jsx';
 import { useCopyInvite } from '../components/ShareSession.jsx';
 import { MovieCard, StackCard, SwipeActions } from '../components/SwipeCard.jsx';
+import { formatDuration, formatRating } from '../utils/movie.js';
 import { clearToken, getToken, saveToken } from '../utils/session.js';
 
 const PAGE_SIZE = 15;
@@ -35,6 +37,7 @@ function SessionView({ code }) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [showUsers, setShowUsers] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [turnedIndex, setTurnedIndex] = useState(null); // deck position whose box shows its back
 
   const cardRef = useRef(null);
   const fetchingRef = useRef(false);
@@ -240,33 +243,29 @@ function SessionView({ code }) {
   const { me, users } = info;
   const currentMovie = movies[currentIndex];
   const isDone = currentIndex >= total;
+  const turned = turnedIndex === currentIndex;
+  const turn = () => setTurnedIndex(turned ? null : currentIndex);
   const stillSwiping = users.filter(u => u.id !== me.id && u.voting && !u.finished).length;
 
   return (
     <div className="swipe-page">
       <div className="swipe-header">
         {me.isAdmin && (
-          <button className="users-pill" onClick={() => navigate('/')} aria-label="Home">←</button>
+          <button className="btn btn-ghost btn-icon" onClick={() => navigate('/')} aria-label="Home"><Icon name="back" weight={3} /></button>
         )}
-        <button className="users-pill" onClick={copyInvite} aria-label="Copy invite link">
-          <span style={{ fontWeight: 800, letterSpacing: '0.1em', color: 'var(--accent-light)' }}>{code}</span>
-          <span style={{ fontSize: '0.8rem' }}>⎘</span>
+        <button className="btn btn-ghost swipe-code" onClick={copyInvite} aria-label={`Copy invite link for ${code}`}>
+          {code}<Icon name="copy" size={16} />
         </button>
-        <div className="swipe-progress" style={{ flex: 1, margin: '0 0.75rem' }}>
-          <div className="progress-bar-track">
-            <div className="progress-bar-fill" style={{ width: `${total ? (currentIndex / total) * 100 : 0}%` }} />
-          </div>
-          <span style={{ flexShrink: 0, fontSize: '0.75rem' }}>{currentIndex}/{total}</span>
-        </div>
-        <button className="users-pill" onClick={() => setShowUsers(v => !v)} aria-expanded={showUsers} aria-label="Participants">
-          👥 {users.filter(u => u.voting).length}
+        <span className="swipe-count">{Math.min(currentIndex + 1, total).toLocaleString()} of {total.toLocaleString()}</span>
+        <button className="btn btn-ghost" onClick={() => setShowUsers(v => !v)} aria-expanded={showUsers} aria-label="Participants">
+          <Icon name="people" size={19} />{users.filter(u => u.voting).length}
         </button>
       </div>
 
       {showUsers && (
         <div className="users-panel">
           <Participants users={users} meId={me.id} />
-          <button className="btn btn-danger btn-sm btn-full" onClick={exit} disabled={busy}>
+          <button className="btn btn-dark btn-full" onClick={exit} disabled={busy}>
             {me.isAdmin ? 'End session' : 'Leave session'}
           </button>
         </div>
@@ -274,8 +273,8 @@ function SessionView({ code }) {
 
       {isDone ? (
         <div className="done-area">
-          <h2>You've seen them all!</h2>
-          <p className="lobby-subtitle">
+          <h1>You've seen them all!</h1>
+          <p className="hint">
             {stillSwiping > 0
               ? `${stillSwiping} ${stillSwiping === 1 ? 'person is' : 'people are'} still swiping. A match can still happen.`
               : me.isAdmin ? 'No match. Pick one of the favorites below.' : 'No match. The host can pick a favorite.'}
@@ -286,17 +285,14 @@ function SessionView({ code }) {
             refreshKey={users}
             onPick={me.isAdmin ? pick : undefined}
           />
-          <button className="btn btn-ghost btn-full" onClick={undo} disabled={busy}>↩ Undo last swipe</button>
+          <button className="btn btn-secondary btn-full" onClick={undo} disabled={busy}><Icon name="undo" size={20} />Undo last swipe</button>
         </div>
       ) : (
         <>
           <div className="swipe-deck-area">
             {currentMovie ? (
-              /*
-               * StackCards live here (outside MovieCard) so they persist across swipes
-               * and their CSS transform transitions play when depth changes.
-               * key={currentIndex} remounts MovieCard on each swipe for clean state.
-               */
+              // The boxes behind stay mounted across swipes, so they glide forward.
+              // The top one remounts for each movie, which resets the drag.
               <div className="swipe-deck">
                 {[1, 0].map(depth => {
                   const movie = movies[currentIndex + 1 + depth];
@@ -307,23 +303,32 @@ function SessionView({ code }) {
                   ref={cardRef}
                   movie={currentMovie}
                   onSwipe={handleSwipe}
+                  onTurn={turn}
+                  turned={turned}
                   disabled={busy}
                 />
               </div>
             ) : moviesFailed ? (
-              <div className="empty-state">
+              <div className="hint">
                 <p>Couldn't load movies.</p>
-                <button className="btn btn-secondary mt-3" onClick={() => setMoviesFailed(false)}>Try again</button>
+                <button className="btn btn-secondary" onClick={() => setMoviesFailed(false)}>Try again</button>
               </div>
             ) : (
               <div className="spinner" />
             )}
           </div>
           {currentMovie && (
+            <div className="swipe-caption">
+              <h1>{currentMovie.title}</h1>
+              <p>{[currentMovie.year, formatDuration(currentMovie.duration), formatRating(currentMovie), ...(currentMovie.genres || []).slice(0, 2)].filter(Boolean).join(', ')}</p>
+            </div>
+          )}
+          {currentMovie && (
             <SwipeActions
               onLike={() => cardRef.current?.triggerSwipe('right')}
               onPass={() => cardRef.current?.triggerSwipe('left')}
-              onInfo={() => cardRef.current?.triggerFlip()}
+              onTurn={turn}
+              turned={turned}
               onUndo={undo}
               canUndo={currentIndex > 0}
               disabled={busy}
@@ -331,8 +336,6 @@ function SessionView({ code }) {
           )}
         </>
       )}
-
-      <div className="safe-bottom" style={{ flexShrink: 0 }} />
     </div>
   );
 }

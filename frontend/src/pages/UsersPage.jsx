@@ -24,22 +24,21 @@ export function UsersPage() {
       <Navbar title="Users" backTo="/" />
       <div className="users-page">
         <div>
-          <p className="lobby-subtitle">
+          <p className="hint">
             Anyone your Plex server is shared with can sign in and start sessions. They appear here once they have.
           </p>
-          {!users ? <div className="spinner" style={{ margin: '1rem auto' }} />
-            : users.length === 0 ? <p className="results-empty">Nobody has signed in yet.</p>
+          {!users ? <div className="spinner" />
+            : users.length === 0 ? <p className="hint">Nobody has signed in yet.</p>
             : users.map(user => (
-              <div key={user.id} className={`participant-item${user.blocked ? ' away' : ''}`}>
-                <div className="participant-avatar">{user.name[0]?.toUpperCase()}</div>
-                <div className="session-history-info">
-                  <div className="session-history-title">{user.name}</div>
-                  <div className="session-history-meta">
+              <div key={user.id} className={`list-item${user.blocked ? ' away' : ''}`}>
+                <div className="list-text">
+                  <div className="list-title">{user.name}</div>
+                  <div className="list-meta">
                     {user.session_count} {user.session_count === 1 ? 'session' : 'sessions'}
-                    {' · last sign-in '}{new Date(user.last_login_at * 1000).toLocaleDateString()}
+                    {', last sign-in '}{new Date(user.last_login_at * 1000).toLocaleDateString()}
                   </div>
                 </div>
-                <button className="btn btn-sm btn-secondary" onClick={() => toggle(user)}>
+                <button className="btn btn-secondary" onClick={() => toggle(user)}>
                   {user.blocked ? 'Unblock' : 'Block'}
                 </button>
               </div>

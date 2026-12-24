@@ -1,16 +1,22 @@
-export function Participants({ users, meId }) {
+/** Everyone in the session, written on the lines of a tape label. */
+export function Participants({ users, meId, minLines = 0 }) {
   return (
-    <div className="participants-list">
-      {users.map(user => (
-        <div key={user.id} className={`participant-item${user.voting ? '' : ' away'}`}>
-          <div className={`participant-avatar${user.online ? ' online' : ''}`}>{user.name[0]?.toUpperCase()}</div>
-          <span className="participant-name">{user.name}</span>
-          {user.isAdmin && <span className="participant-badge">Host</span>}
-          {user.id === meId && <span className="participant-badge">You</span>}
-          {user.finished && <span className="participant-badge">Done</span>}
-          {!user.voting && <span className="participant-badge">Away</span>}
-        </div>
-      ))}
-    </div>
+    <ul className="label-lines">
+      {users.map(user => {
+        const notes = [
+          user.isAdmin && 'Host',
+          user.id === meId && 'You',
+          user.finished && 'Done',
+          !user.voting && 'Away',
+        ].filter(Boolean);
+        return (
+          <li key={user.id} className={user.voting ? '' : 'away'}>
+            <span className="handwritten">{user.name}</span>
+            <span className="label-note">{notes.join(', ') || 'Here'}</span>
+          </li>
+        );
+      })}
+      {Array.from({ length: Math.max(0, minLines - users.length) }, (_, i) => <li key={`empty-${i}`} aria-hidden="true" />)}
+    </ul>
   );
 }

@@ -11,6 +11,8 @@ services:
       - NODE_ENV=production
       - PORT=3000
       - DATA_DIR=/data
+      # Your time zone, e.g. America/Denver. The library syncs itself at 4am.
+      - TZ=${TZ:-UTC}
       # Reverse proxies in front of the app (see README). 0 = exposed directly.
       - TRUST_PROXY=${TRUST_PROXY:-0}
     healthcheck:

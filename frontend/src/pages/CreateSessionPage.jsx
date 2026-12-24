@@ -110,13 +110,14 @@ export function CreateSessionPage() {
 
   return (
     <div className="create-page">
-      <Navbar title="New Session" backTo="/" />
+      <Navbar title="New session" backTo="/" />
 
       <div className="create-content">
         <div className="filter-section">
-          <div className="filter-section-title">👤 Your name</div>
+          <h2>Your name</h2>
           <input
-            className="form-input"
+            className="form-input handwritten"
+            aria-label="Your name"
             placeholder="Enter your name"
             value={adminName}
             onChange={e => setAdminName(e.target.value)}
@@ -126,47 +127,52 @@ export function CreateSessionPage() {
 
         {genres.length > 0 && (
           <div className="filter-section">
-            <div className="filter-section-title">🎭 Genres</div>
+            <h2>Genres</h2>
             <div className="chip-group">
               {genres.map(g => (
-                <div
+                <button
                   key={g}
-                  className={`chip ${selectedGenres.includes(g) ? 'active' : ''}`}
+                  type="button"
+                  className="chip"
+                  aria-pressed={selectedGenres.includes(g)}
                   onClick={() => toggleGenre(g)}
                 >
                   {g}
-                </div>
+                </button>
               ))}
             </div>
           </div>
         )}
 
         <div className="filter-section">
-          <div className="filter-section-title">📅 Decade</div>
+          <h2>Decade</h2>
           <div className="chip-group">
             {DECADES.map(d => (
-              <div
+              <button
                 key={d.value}
-                className={`chip ${selectedDecades.includes(d.value) ? 'active' : ''}`}
+                type="button"
+                className="chip"
+                aria-pressed={selectedDecades.includes(d.value)}
                 onClick={() => toggleDecade(d.value)}
               >
                 {d.label}
-              </div>
+              </button>
             ))}
           </div>
         </div>
 
         <div className="filter-section">
-          <div className="filter-section-title">⭐ Minimum Rating</div>
+          <h2>Minimum Rating</h2>
           <div className="range-group">
             <div className="range-header">
-              <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+              <span>
                 {minRating === 0 ? 'Any rating' : `${minRating}+ stars`}
               </span>
               <span className="range-value">{minRating > 0 ? minRating.toFixed(1) : 'Off'}</span>
             </div>
             <input
               type="range"
+              aria-label="Minimum rating"
               min="0"
               max="10"
               step="0.5"
@@ -178,33 +184,37 @@ export function CreateSessionPage() {
 
         {contentRatings.length > 0 && (
           <div className="filter-section">
-            <div className="filter-section-title">🔞 Content Rating</div>
+            <h2>Content Rating</h2>
             <div className="chip-group">
               {contentRatings.map(r => (
-                <div
+                <button
                   key={r}
-                  className={`chip ${selectedContentRatings.includes(r) ? 'active' : ''}`}
+                  type="button"
+                  className="chip"
+                  aria-pressed={selectedContentRatings.includes(r)}
                   onClick={() => toggleContentRating(r)}
                 >
                   {r}
-                </div>
+                </button>
               ))}
             </div>
           </div>
         )}
 
         <div className="filter-section">
-          <div className="filter-section-title">👁 Watched</div>
+          <h2>Watched</h2>
           <div className="chip-group">
             {watched === 'ready' ? (
-              <div
-                className={`chip ${excludeWatched ? 'active' : ''}`}
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={excludeWatched}
                 onClick={() => setExcludeWatched(v => !v)}
               >
                 Hide movies I've watched
-              </div>
+              </button>
             ) : (
-              <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+              <span>
                 {watched === 'checking'
                   ? 'Checking your Plex history…'
                   : "Couldn't get your Plex history. Try signing out and back in."}
@@ -214,16 +224,17 @@ export function CreateSessionPage() {
         </div>
 
         <div className="filter-section">
-          <div className="filter-section-title">🎯 Match Threshold</div>
+          <h2>Match Threshold</h2>
           <div className="range-group">
             <div className="range-header">
-              <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+              <span>
                 {matchPercentage === 100 ? 'Everyone must agree' : `${matchPercentage}% of users`}
               </span>
               <span className="range-value">{matchPercentage}%</span>
             </div>
             <input
               type="range"
+              aria-label="Match threshold"
               min="50"
               max="100"
               step="10"
@@ -234,19 +245,11 @@ export function CreateSessionPage() {
         </div>
 
         {previewCount !== null && (
-          <div style={{
-            textAlign: 'center',
-            padding: '0.75rem',
-            background: previewCount > 0 ? 'var(--bg-elevated)' : 'var(--pass-bg)',
-            borderRadius: 'var(--radius)',
-            fontSize: '0.875rem',
-            color: previewCount > 0 ? 'var(--text-secondary)' : 'var(--pass)',
-            marginBottom: '1rem',
-          }}>
+          <p className={previewCount > 0 ? 'hint' : 'error-text'}>
             {previewCount > 0
-              ? `${previewCount} movies match your filters`
+              ? `${previewCount.toLocaleString()} movies match your filters`
               : 'No movies match these filters — adjust them to continue'}
-          </div>
+          </p>
         )}
 
         <button
@@ -254,7 +257,7 @@ export function CreateSessionPage() {
           onClick={handleCreate}
           disabled={creating || previewCount === 0}
         >
-          {creating ? 'Creating...' : '🎲 Create Session'}
+          {creating ? 'Creating…' : 'Create session'}
         </button>
       </div>
     </div>

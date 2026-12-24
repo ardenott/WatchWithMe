@@ -34,7 +34,7 @@ const { httpServer, io } = await import('../src/app.js');
 const db = await import('../src/db/index.js');
 const { likesRequired, evaluateMatch } = await import('../src/services/sessionState.js');
 const { sweepSessions } = await import('../src/services/sessionCleanup.js');
-const { startSync, getSyncState } = await import('../src/services/librarySync.js');
+const { startSync, getSyncState, nextNightlySync } = await import('../src/services/librarySync.js');
 const WebSocket = createRequire(createRequire(import.meta.url).resolve('engine.io'))('ws');
 
 let base;
@@ -439,4 +439,40 @@ test('login limit cannot be dodged with a forged IP header', async () => {
     })).status);
   }
   assert.equal(codes.at(-1), 429);
+});
+
+test('the library syncs at 4am, tonight or tomorrow', () => {
+  assert.deepEqual(nextNightlySync(new Date(2026, 11, 24, 1, 30)), new Date(2026, 11, 24, 4));
+  assert.deepEqual(nextNightlySync(new Date(2026, 11, 24, 4)), new Date(2026, 11, 25, 4));
+  assert.deepEqual(nextNightlySync(new Date(2026, 11, 31, 20)), new Date(2027, 0, 1, 4));
+});
+
+test('syncing stores when Plex added each movie', () => {
+  db.upsertMovies([movie(1, { added_at: 1790000000 })]);
+  assert.equal(db.getMovieByKey('1').added_at, 1790000000);
+});
+
+test('syncing counts plays by everyone, and survives without them', async () => {
+  let history = true;
+  const plex = http.createServer((req, res) => {
+    if (req.url.startsWith('/status') && !history) return req.socket.destroy();
+    const Metadata = req.url.startsWith('/status')
+      ? [{ ratingKey: '1', accountID: 1 }, { ratingKey: '1', accountID: 2 }, { ratingKey: '77', accountID: 2 }]
+      : [{ ratingKey: 1, title: 'Movie 1' }, { ratingKey: 2, title: 'Movie 2' }];
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ MediaContainer: { Metadata } }));
+  });
+  await new Promise(resolve => plex.listen(0, '127.0.0.1', resolve));
+  db.updatePlexConfig({ server_url: `http://127.0.0.1:${plex.address().port}` });
+  try {
+    for (const available of [true, false]) {
+      history = available;
+      await startSync();
+      assert.equal(getSyncState().status, 'done');
+      assert.equal(db.getMovieByKey('1').plays, 2);
+      assert.equal(db.getMovieByKey('2').plays, 0);
+    }
+  } finally {
+    plex.close();
+  }
 });

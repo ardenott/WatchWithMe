@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { sessions } from '../api/index.js';
+import { Stripes } from '../components/Icon.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { getSavedName, getToken, saveName, saveToken } from '../utils/session.js';
 
@@ -60,9 +61,9 @@ export function JoinPage() {
     return (
       <div className="join-page">
         <div className="join-card">
-          <div className="join-icon">😕</div>
-          <h2 style={{ marginBottom: '0.5rem' }}>Can't Join</h2>
-          <p style={{ color: 'var(--text-secondary)', marginBottom: '1.5rem' }}>{error}</p>
+          <Stripes />
+          <h1>Can't join</h1>
+          <p className="hint">{error}</p>
           <button className="btn btn-secondary btn-full" onClick={() => navigate('/join')}>
             Enter another code
           </button>
@@ -74,29 +75,19 @@ export function JoinPage() {
   return (
     <div className="join-page">
       <div className="join-card">
-        <div className="join-icon">🎬</div>
-        <h2 style={{ marginBottom: '0.25rem' }}>Join Session</h2>
-        <p style={{ color: 'var(--text-secondary)', marginBottom: '1.5rem', fontSize: '0.9rem' }}>
-          {session ? `${session.userCount} ${session.userCount === 1 ? 'person' : 'people'} in this session` : 'Loading...'}
+        <Stripes />
+        <h1>Join session</h1>
+        <div className="label-code">{upperCode}</div>
+        <p className="hint">
+          {session
+            ? `${session.userCount} ${session.userCount === 1 ? 'person' : 'people'} here, ${session.totalMovies.toLocaleString()} movies to swipe through`
+            : 'Loading…'}
         </p>
-
-        <div className="join-code-display">
-          <div className="session-code">
-            {upperCode?.split('').map((char, i) => (
-              <div key={i} className="session-code-char">{char}</div>
-            ))}
-          </div>
-        </div>
-
-        {session?.totalMovies > 0 && (
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginBottom: '1.5rem' }}>
-            {session.totalMovies} movies to swipe through
-          </p>
-        )}
 
         <div className="form-group">
           <input
-            className="form-input"
+            className="form-input handwritten"
+            aria-label="Your name"
             placeholder="Enter your name"
             value={name}
             onChange={e => setName(e.target.value)}
@@ -111,7 +102,7 @@ export function JoinPage() {
           onClick={handleJoin}
           disabled={joining || !session || !name.trim()}
         >
-          {joining ? 'Joining...' : 'Join Session →'}
+          {joining ? 'Joining…' : 'Join session'}
         </button>
       </div>
     </div>

@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
-import { formatRating, imageUrl } from '../utils/movie.js';
+import { formatDuration, formatRating } from '../utils/movie.js';
+import { Icon, Stripes } from './Icon.jsx';
 import { Results } from './Results.jsx';
+import { VhsBox } from './VhsBox.jsx';
 
 /** Final screen for a session: the match, or the runners-up when there wasn't one. */
 export function MatchScreen({ code, userToken, info, onPlayAgain, onJoinNext, onHome }) {
@@ -17,58 +19,54 @@ export function MatchScreen({ code, userToken, info, onPlayAgain, onJoinNext, on
   return (
     <div className="match-screen">
       <div className="match-inner">
-        <div className="match-header">
-          <span className="match-emoji">{movie ? '🎉' : '🎬'}</span>
-          <h1 className="match-title">{!movie ? 'Session Over' : movie.picked ? "Tonight's Pick" : "It's a Match!"}</h1>
-          <p className="match-subtitle">
-            {!movie ? 'No match this time.'
-              : everyone ? 'Everyone wants to watch this'
-              : likedBy.length > 0 ? `Liked by ${likedBy.join(', ')}` : null}
-          </p>
-        </div>
+        <h1>{!movie ? 'Session over' : movie.picked ? "Tonight's pick" : "It's a match!"}</h1>
 
         {movie ? (
           <>
-            <div className="match-poster-wrap">
-              {movie.thumb
-                ? <img src={imageUrl(movie.thumb, 'match')} alt={movie.title} />
-                : <div className="movie-card-poster-placeholder">🎬</div>}
+            <div className="match-stage">
+              <Stripes />
+              <VhsBox movie={movie}>
+                <div className="cassette">
+                  <div className="cassette-side" />
+                  <div className="cassette-front">
+                    <div className="cassette-label">
+                      <Stripes />
+                      <b className="handwritten">{movie.title}</b>
+                      {likedBy.length > 0 && <span className="handwritten">for {likedBy.join(' + ')}</span>}
+                    </div>
+                  </div>
+                </div>
+              </VhsBox>
             </div>
-            <div className="match-movie-info">
-              <h2 className="match-movie-title">{movie.title}</h2>
-              <p className="match-movie-meta">
-                {[movie.year, formatRating(movie)].filter(Boolean).join(' · ')}
-              </p>
-              {movie.genres?.length > 0 && (
-                <p className="match-movie-meta">{movie.genres.slice(0, 3).join(' · ')}</p>
-              )}
-              {movie.tagline && <p className="match-movie-meta match-tagline">"{movie.tagline}"</p>}
-            </div>
+            <p className="match-text">
+              {everyone ? 'Everyone wants to watch this.' : likedBy.length > 0 ? `Liked by ${likedBy.join(', ')}.` : null}
+              <span>{[movie.year, formatDuration(movie.duration), formatRating(movie)].filter(Boolean).join(', ')}</span>
+            </p>
           </>
         ) : (
-          <Results code={code} userToken={userToken} />
+          <>
+            <p className="hint">No match this time.</p>
+            <Results code={code} userToken={userToken} />
+          </>
         )}
 
         <div className="match-actions">
           {movie?.plexUrl && (
             <a className="btn btn-primary btn-lg btn-full" href={movie.plexUrl} target="_blank" rel="noreferrer">
-              ▶ Open in Plex
+              <Icon name="play" size={20} />Open in Plex
             </a>
           )}
-          {info.nextCode ? (
-            <button className="btn btn-secondary btn-lg btn-full" onClick={onJoinNext}>
-              Join the next session
-            </button>
-          ) : isHost ? (
-            <button className="btn btn-secondary btn-lg btn-full" onClick={onPlayAgain}>
-              🔄 Start New Session
-            </button>
-          ) : info.me && (
-            <p className="match-subtitle" style={{ textAlign: 'center' }}>
-              Stay here to join automatically if the host starts another session.
-            </p>
+          {!info.nextCode && !isHost && info.me && (
+            <p className="hint">Stay here to join automatically if the host starts another session.</p>
           )}
-          <button className="btn btn-ghost btn-full" onClick={onHome}>Home</button>
+          <div className="button-row">
+            {info.nextCode ? (
+              <button className="btn btn-secondary" onClick={onJoinNext}>Join the next session</button>
+            ) : isHost && (
+              <button className="btn btn-secondary" onClick={onPlayAgain}>New session</button>
+            )}
+            <button className="btn btn-secondary" onClick={onHome}>Home</button>
+          </div>
         </div>
       </div>
     </div>

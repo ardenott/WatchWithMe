@@ -171,7 +171,17 @@ router.get('/', requireAccount, (req, res) => {
       status: s.status,
       created_at: s.created_at,
       users: getSessionUsers(s.id).map(u => ({ name: u.name, isAdmin: u.is_admin === 1 })),
-      matchedMovie: movie && { title: movie.title, year: movie.year, thumb: movie.thumb },
+      // What it takes to draw the movie's box
+      matchedMovie: movie && {
+        title: movie.title,
+        year: movie.year,
+        thumb: movie.thumb,
+        genres: movie.genres,
+        rating: movie.rating,
+        audience_rating: movie.audience_rating,
+        added_at: movie.added_at,
+        plays: movie.plays,
+      },
     };
   });
   res.json({ sessions });

@@ -51,7 +51,7 @@ People count toward a match while they're connected (plus a 3 minute grace perio
 
 ## Accounts
 
-- **Admin**: connects Plex, picks the library and syncs it. Sign in with the admin password, or with the Plex account that owns the server.
+- **Admin**: connects Plex, picks the library and syncs it. After that it syncs itself at 4am every night (set `TZ` to your time zone). Sign in with the admin password, or with the Plex account that owns the server.
 - **Plex users**: anyone your server is shared with. They can create sessions and see only their own history. The **Users** page lists who has signed in and lets you block people.
 - **Guests**: join with a link, QR code or session code. No account needed.
 

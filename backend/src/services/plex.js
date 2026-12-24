@@ -135,6 +135,28 @@ export async function fetchAllMovies(serverUrl, authToken, sectionId) {
   return (await fetchSection(serverUrl, authToken, sectionId)).map(normalizePlexMovie);
 }
 
+/** How often each movie has been played, by everyone on the server: Map of key -> plays. */
+export async function fetchPlayCounts(serverUrl, authToken, sectionId) {
+  const PAGE_SIZE = 5000;
+  const plays = new Map();
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const res = await axios.get(`${serverUrl}/status/sessions/history/all`, {
+      headers: { 'X-Plex-Token': authToken, 'Accept': 'application/json' },
+      params: {
+        librarySectionID: sectionId,
+        'X-Plex-Container-Start': offset,
+        'X-Plex-Container-Size': PAGE_SIZE,
+      },
+      timeout: 30000,
+    });
+    const page = res.data?.MediaContainer?.Metadata || [];
+    for (const { ratingKey } of page) {
+      if (ratingKey) plays.set(String(ratingKey), (plays.get(String(ratingKey)) || 0) + 1);
+    }
+    if (page.length < PAGE_SIZE) return plays;
+  }
+}
+
 // Keys of the movies watched by whoever the token belongs to
 export async function fetchWatchedKeys(serverUrl, userToken, sectionId) {
   const movies = await fetchSection(serverUrl, userToken, sectionId);
@@ -161,6 +183,7 @@ function normalizePlexMovie(m) {
     studio: m.studio || null,
     thumb: m.thumb || null,
     art: m.art || null,
+    added_at: m.addedAt ? parseInt(m.addedAt) : null, // unix seconds
     view_count: m.viewCount ? parseInt(m.viewCount) : 0,
     genres: JSON.stringify(genres),
     directors: JSON.stringify(directors),

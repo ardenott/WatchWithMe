@@ -5,7 +5,6 @@ const AppContext = createContext(null);
 
 export function AppProvider({ children }) {
   const [plexConfigured, setPlexConfigured] = useState(false);
-  const [serverName, setServerName] = useState(null);
   const [statusFailed, setStatusFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [account, setAccount] = useState(null); // { isAdmin, name } once signed in
@@ -16,7 +15,6 @@ export function AppProvider({ children }) {
     try {
       const [plexData, adminData, accountData] = await Promise.all([auth.status(), admin.status(), accountApi.get()]);
       setPlexConfigured(plexData.configured);
-      setServerName(plexData.serverName);
       setAccount(accountData.account);
       setHasAdminPassword(adminData.hasPassword);
       setStatusFailed(false);
@@ -46,7 +44,6 @@ export function AppProvider({ children }) {
   return (
     <AppContext.Provider value={{
       plexConfigured,
-      serverName,
       statusFailed,
       loading,
       account,

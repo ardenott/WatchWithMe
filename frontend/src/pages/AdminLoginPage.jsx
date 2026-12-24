@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { admin } from '../api/index.js';
+import { Stripes } from '../components/Icon.jsx';
 import { useApp } from '../context/AppContext.jsx';
 
 export function AdminLoginPage() {
@@ -48,17 +49,18 @@ export function AdminLoginPage() {
 
   return (
     <div className="setup-page">
-      <div className="setup-logo">🎬</div>
-      <h1 className="setup-title">WatchWithMe</h1>
-      <p className="setup-subtitle" style={{ marginBottom: '2rem' }}>
+      <Stripes />
+      <h1>WatchWithMe</h1>
+      <p className="hint">
         {isSetup ? 'Create your admin account to get started.' : 'Sign in to manage your sessions.'}
       </p>
 
-      <form onSubmit={handleSubmit} style={{ width: '100%', maxWidth: '320px', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+      <form onSubmit={handleSubmit} className="setup-list">
         <input
           className="form-input"
           type="text"
           placeholder="Username"
+            aria-label="Username"
           value={username}
           onChange={e => setUsername(e.target.value)}
           autoComplete="username"
@@ -68,6 +70,7 @@ export function AdminLoginPage() {
           className="form-input"
           type="password"
           placeholder="Password"
+            aria-label="Password"
           value={password}
           onChange={e => setPassword(e.target.value)}
           autoComplete={isSetup ? 'new-password' : 'current-password'}
@@ -78,6 +81,7 @@ export function AdminLoginPage() {
             className="form-input"
             type="password"
             placeholder="Confirm password"
+            aria-label="Confirm password"
             value={confirmPassword}
             onChange={e => setConfirmPassword(e.target.value)}
             autoComplete="new-password"
@@ -86,13 +90,13 @@ export function AdminLoginPage() {
         )}
 
         {error && (
-          <div style={{ color: 'var(--pass)', fontSize: '0.875rem', textAlign: 'center' }}>
+          <div className="error-text">
             {error}
           </div>
         )}
 
         <button className="btn btn-primary btn-lg" type="submit" disabled={loading}>
-          {loading ? '...' : isSetup ? 'Create account' : 'Sign in'}
+          {loading ? 'One moment…' : isSetup ? 'Create account' : 'Sign in'}
         </button>
       </form>
     </div>

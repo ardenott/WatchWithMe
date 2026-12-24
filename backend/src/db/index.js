@@ -148,6 +148,8 @@ export function initDatabase() {
     'ALTER TABLE plex_config ADD COLUMN admin_session_token TEXT',
     'ALTER TABLE sessions ADD COLUMN last_activity_at INTEGER',
     'ALTER TABLE movies_cache ADD COLUMN available INTEGER DEFAULT 1',
+    'ALTER TABLE movies_cache ADD COLUMN added_at INTEGER',
+    'ALTER TABLE movies_cache ADD COLUMN plays INTEGER',
     'ALTER TABLE sessions ADD COLUMN matched_movie TEXT',
     'ALTER TABLE sessions ADD COLUMN next_code TEXT',
     'ALTER TABLE sessions ADD COLUMN owner_user_id INTEGER',
@@ -324,8 +326,8 @@ export function upsertMovies(movies) {
     INSERT INTO movies_cache (
       plex_rating_key, title, year, summary, tagline, rating, audience_rating,
       content_rating, duration, studio, thumb, art, genres, directors,
-      writers, actors, countries, view_count, cached_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%s', 'now'))
+      writers, actors, countries, view_count, added_at, plays, cached_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%s', 'now'))
     ON CONFLICT(plex_rating_key) DO UPDATE SET
       title = excluded.title, year = excluded.year, summary = excluded.summary,
       tagline = excluded.tagline, rating = excluded.rating,
@@ -335,6 +337,7 @@ export function upsertMovies(movies) {
       genres = excluded.genres, directors = excluded.directors,
       writers = excluded.writers, actors = excluded.actors,
       countries = excluded.countries, view_count = excluded.view_count,
+      added_at = excluded.added_at, plays = COALESCE(excluded.plays, plays),
       available = 1,
       cached_at = strftime('%s', 'now')
   `);
@@ -344,7 +347,7 @@ export function upsertMovies(movies) {
         m.plex_rating_key, m.title, m.year, m.summary, m.tagline,
         m.rating, m.audience_rating, m.content_rating, m.duration, m.studio,
         m.thumb, m.art, m.genres, m.directors, m.writers, m.actors, m.countries,
-        m.view_count ?? 0
+        m.view_count ?? 0, m.added_at ?? null, m.plays ?? null
       );
     }
   });

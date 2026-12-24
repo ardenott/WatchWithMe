@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext.jsx';
 import { copyText } from '../utils/clipboard.js';
 import { inviteUrl } from '../utils/session.js';
+import { Icon } from './Icon.jsx';
 
 export function useCopyInvite(code) {
   const { showToast } = useApp();
@@ -18,7 +19,7 @@ export function ShareSession({ code }) {
   useEffect(() => {
     let current = true;
     import('qrcode')
-      .then(({ default: QRCode }) => QRCode.toDataURL(url, { width: 360, margin: 2 }))
+      .then(({ default: QRCode }) => QRCode.toDataURL(url, { width: 360, margin: 2, color: { dark: '#17171a' } }))
       .then(data => { if (current) setQr(data); })
       .catch(() => {});
     return () => { current = false; };
@@ -26,13 +27,11 @@ export function ShareSession({ code }) {
 
   return (
     <div className="share-session">
-      {qr && <img className="share-qr" src={qr} alt={`QR code to join session ${code}`} />}
-      <div className="session-code">
-        {code.split('').map((char, i) => <div key={i} className="session-code-char">{char}</div>)}
-      </div>
-      <div className="share-box">
-        <span className="share-box-url">{url}</span>
-        <button className="btn btn-sm btn-secondary" onClick={copy}>Copy</button>
+      <div className="share-qr">{qr && <img src={qr} alt={`QR code to join session ${code}`} />}</div>
+      <div>
+        <p>Scan to join, or send the link.</p>
+        <p className="share-url">{url}</p>
+        <button className="btn btn-secondary btn-full" onClick={copy}><Icon name="copy" size={18} />Copy link</button>
       </div>
     </div>
   );

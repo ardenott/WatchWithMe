@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { account } from '../api/index.js';
+import { Stripes } from '../components/Icon.jsx';
 import { PlexSignIn } from '../components/PlexSignIn.jsx';
 import { useApp } from '../context/AppContext.jsx';
 
@@ -51,20 +52,20 @@ export function PlexLoginPage() {
   return (
     <div className="join-page">
       <div className="join-card">
+        <Stripes />
         {problem ? (
           <>
-            <div className="join-icon">😕</div>
-            <h2 style={{ marginBottom: '0.5rem' }}>Couldn't sign in</h2>
-            <p className="lobby-subtitle" style={{ marginBottom: '1.25rem' }}>{MESSAGES[problem]}</p>
+            <h1>Couldn't sign in</h1>
+            <p className="hint">{MESSAGES[problem]}</p>
             <PlexSignIn />
           </>
         ) : (
           <>
-            <div className="spinner" style={{ margin: '0 auto 1.25rem' }} />
-            <h2>Signing you in…</h2>
+            <h1>Signing you in…</h1>
+            <div className="spinner" />
           </>
         )}
-        <Link to="/" className="btn btn-ghost btn-full" style={{ marginTop: '0.75rem' }}>Back</Link>
+        <Link to="/" className="btn btn-ghost btn-full">Back</Link>
       </div>
     </div>
   );
