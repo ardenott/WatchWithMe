@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { sessions, movies } from '../api/index.js';
+import { sessions, movies, waitForSync } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
 import { Navbar } from '../components/Navbar.jsx';
 import { imageUrl } from '../utils/movie.js';
@@ -15,7 +15,7 @@ function timeAgo(ts) {
 
 export function HomePage() {
   const navigate = useNavigate();
-  const { serverName, showToast } = useApp();
+  const { showToast } = useApp();
   const [history, setHistory] = useState([]);
   const [movieCount, setMovieCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
@@ -30,13 +30,14 @@ export function HomePage() {
     try {
       await movies.sync();
       showToast('Library sync started');
-      setTimeout(async () => {
-        const d = await movies.count();
-        setMovieCount(d.count || 0);
-        setSyncing(false);
-      }, 5000);
-    } catch {
-      showToast('Sync failed');
+      const count = await waitForSync();
+      if (count !== null) {
+        setMovieCount(count);
+        showToast(`Synced ${count.toLocaleString()} movies`);
+      }
+    } catch (err) {
+      showToast(`Sync failed: ${err.message}`);
+    } finally {
       setSyncing(false);
     }
   };
@@ -101,7 +102,7 @@ export function HomePage() {
                 >
                   {session.matchedMovie?.thumb ? (
                     <img
-                      src={imageUrl(session.matchedMovie.thumb, 88, 132)}
+                      src={imageUrl(session.matchedMovie.thumb, 'tiny')}
                       alt=""
                       className="session-thumb"
                     />
@@ -119,7 +120,7 @@ export function HomePage() {
                   </div>
 
                   <span className={`status-badge ${session.status}`}>
-                    {session.status === 'matched' ? '✓ Match' : session.status === 'active' ? '● Live' : 'Ended'}
+                    {session.status === 'matched' ? '✓ Match' : session.status === 'active' ? '● Live' : session.status === 'waiting' ? 'Lobby' : 'Ended'}
                   </span>
                 </div>
               ))}

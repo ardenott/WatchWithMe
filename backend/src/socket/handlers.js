@@ -1,40 +1,42 @@
-import {
-  getSession,
-  getSessionUser,
-  getSessionUsers,
-  updateSessionUser,
-} from '../db/index.js';
+import { getSession, getSessionUser, touchUser } from '../db/index.js';
+import { connect, disconnect } from '../services/presence.js';
+import { broadcastUsers } from '../services/sessionState.js';
 
 export function setupSocketHandlers(io) {
   io.on('connection', (socket) => {
-    // Join a session room
-    socket.on('session:join', ({ sessionCode, userToken }) => {
-      const session = getSession(sessionCode);
-      if (!session) return;
-
-      const user = getSessionUser(userToken);
-      if (!user || user.session_id !== session.id) return;
-
-      // Update the user's socket ID
-      updateSessionUser(userToken, { socket_id: socket.id });
-
-      socket.join(`session:${sessionCode}`);
-
-      // Notify others of user list update
-      const users = getSessionUsers(session.id);
-      io.to(`session:${sessionCode}`).emit('session:users', {
-        users: users.map(u => ({
-          id: u.id,
-          name: u.name,
-          isAdmin: u.is_admin === 1,
-          joinedAt: u.joined_at,
-        })),
-      });
+    // An exception in a socket handler would take down the whole server
+    const on = (event, handler) => socket.on(event, (...args) => {
+      try {
+        handler(...args);
+      } catch (err) {
+        console.error(`Socket handler ${event} failed:`, err.message);
+      }
     });
 
-    socket.on('disconnect', () => {
-      // We don't remove the user from session on disconnect
-      // so their swipes are preserved and they can rejoin
+    on('session:join', (payload) => {
+      const { sessionCode, userToken } = payload || {};
+      if (typeof sessionCode !== 'string' || typeof userToken !== 'string') return;
+      if (socket.data.userId) return; // one session per socket
+
+      const session = getSession(sessionCode);
+      const user = getSessionUser(userToken);
+      if (!session || !user || user.session_id !== session.id) return;
+
+      socket.data.userId = user.id;
+      socket.data.sessionCode = session.code;
+      connect(user.id, socket.id);
+      touchUser(user.id);
+      socket.join(`session:${session.code}`);
+      broadcastUsers(session.code);
+    });
+
+    // Swipes are kept on disconnect so the person can come back
+    on('disconnect', () => {
+      const { userId, sessionCode } = socket.data;
+      if (!userId) return;
+      disconnect(userId, socket.id);
+      touchUser(userId);
+      broadcastUsers(sessionCode);
     });
   });
 }

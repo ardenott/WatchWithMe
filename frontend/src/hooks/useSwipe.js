@@ -2,13 +2,16 @@ import { useRef, useState, useCallback, useEffect } from 'react';
 
 const SWIPE_THRESHOLD = 80;
 
-export function useSwipe({ onSwipeLeft, onSwipeRight, disabled = false }) {
+/** `onSwipe(liked)` runs after the exit animation; if it resolves to false the card returns. */
+export function useSwipe({ onSwipe, disabled = false }) {
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   // 'idle' | 'exiting-right' | 'exiting-left'
   const [exitState, setExitState] = useState('idle');
   const startPos = useRef(null);
   const exitTimerRef = useRef(null);
+  const onSwipeRef = useRef(onSwipe);
+  onSwipeRef.current = onSwipe;
 
   // Clean up any pending swipe timer on unmount
   useEffect(() => () => clearTimeout(exitTimerRef.current), []);
@@ -21,18 +24,21 @@ export function useSwipe({ onSwipeLeft, onSwipeRight, disabled = false }) {
   const triggerSwipe = useCallback(
     (direction) => {
       // Guard: don't re-trigger during an exit animation
-      if (exitState !== 'idle') return;
+      if (disabled || exitState !== 'idle') return;
 
       setExitState(direction === 'right' ? 'exiting-right' : 'exiting-left');
       setIsDragging(false);
 
       // Notify parent after animation completes
-      exitTimerRef.current = setTimeout(() => {
-        if (direction === 'right') onSwipeRight?.();
-        else onSwipeLeft?.();
+      exitTimerRef.current = setTimeout(async () => {
+        const saved = await onSwipeRef.current(direction === 'right');
+        if (!saved) {
+          setOffset({ x: 0, y: 0 });
+          setExitState('idle');
+        }
       }, 400);
     },
-    [exitState, onSwipeLeft, onSwipeRight]
+    [disabled, exitState]
   );
 
   const onStart = useCallback(
@@ -47,7 +53,7 @@ export function useSwipe({ onSwipeLeft, onSwipeRight, disabled = false }) {
   const onMove = useCallback(
     (e) => {
       if (!isDragging || !startPos.current) return;
-      e.preventDefault();
+      if (!e.touches) e.preventDefault(); // touch scrolling is blocked by touch-action
       const pt = getPoint(e);
       setOffset({ x: pt.x - startPos.current.x, y: pt.y - startPos.current.y });
     },

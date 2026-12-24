@@ -5,6 +5,7 @@ import { AdminLoginPage } from './pages/AdminLoginPage.jsx';
 import { SetupPage } from './pages/SetupPage.jsx';
 import { HomePage } from './pages/HomePage.jsx';
 import { CreateSessionPage } from './pages/CreateSessionPage.jsx';
+import { EnterCodePage } from './pages/EnterCodePage.jsx';
 import { JoinPage } from './pages/JoinPage.jsx';
 import { SessionPage } from './pages/SessionPage.jsx';
 
@@ -50,6 +51,15 @@ function RequireSetup({ children }) {
   return children;
 }
 
+/** Guests land on the code screen; a brand new install goes to admin setup. */
+function Landing() {
+  const { adminLoggedIn, hasAdminPassword, loading, statusFailed } = useApp();
+  if (loading) return <div className="loading"><div className="spinner" /></div>;
+  if (adminLoggedIn) return <RequireSetup><HomePage /></RequireSetup>;
+  if (!hasAdminPassword && !statusFailed) return <Navigate to="/admin/login" replace />;
+  return <EnterCodePage />;
+}
+
 export default function App() {
   return (
     <Routes>
@@ -62,16 +72,11 @@ export default function App() {
           </RequireAdmin>
         }
       />
+      <Route path="/join" element={<EnterCodePage />} />
       <Route path="/join/:code" element={<JoinPage />} />
       <Route
         path="/"
-        element={
-          <RequireAdmin>
-            <RequireSetup>
-              <HomePage />
-            </RequireSetup>
-          </RequireAdmin>
-        }
+        element={<Landing />}
       />
       <Route
         path="/create"

@@ -1,6 +1,6 @@
 import { forwardRef, memo, useImperativeHandle, useState, useCallback } from 'react';
 import { useSwipe } from '../hooks/useSwipe.js';
-import { imageUrl, formatDuration } from '../utils/movie.js';
+import { formatDuration, formatRating, imageUrl } from '../utils/movie.js';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -56,9 +56,7 @@ function PosterFront({ movie, likeOpacity, passOpacity, onFlip, isFlipped }) {
         <div className="movie-card-title">{movie?.title}</div>
         <div className="movie-card-meta">
           {movie?.year && <span className="movie-card-year">{movie.year}</span>}
-          {movie?.rating && (
-            <span className="movie-card-rating">★ {movie.rating.toFixed(1)}</span>
-          )}
+          {formatRating(movie) && <span className="movie-card-rating">{formatRating(movie)}</span>}
           {movie?.duration && <span className="movie-card-year">{formatDuration(movie.duration)}</span>}
         </div>
         {movie?.genres?.length > 0 && (
@@ -76,7 +74,7 @@ function PosterFront({ movie, likeOpacity, passOpacity, onFlip, isFlipped }) {
 // ─── MetadataBack ────────────────────────────────────────────────────────────
 
 function MetadataBack({ movie, onFlip }) {
-  const thumbSrc = imageUrl(movie?.thumb, 120, 180);
+  const thumbSrc = imageUrl(movie?.thumb, 'small');
 
   return (
     <div className="flip-face flip-back">
@@ -88,7 +86,12 @@ function MetadataBack({ movie, onFlip }) {
         ← Poster
       </button>
 
-      <div className="flip-back-scroll">
+      {/* Reading and scrolling the details must not drag the card */}
+      <div
+        className="flip-back-scroll"
+        onMouseDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+      >
         <div className="flip-back-header">
           {thumbSrc && (
             <img src={thumbSrc} alt="" className="flip-back-thumb" />
@@ -100,10 +103,8 @@ function MetadataBack({ movie, onFlip }) {
               {movie?.content_rating && (
                 <span className="meta-badge">{movie.content_rating}</span>
               )}
-              {movie?.rating && (
-                <span style={{ color: 'var(--gold)', fontWeight: 700 }}>
-                  ★ {movie.rating.toFixed(1)}
-                </span>
+              {formatRating(movie) && (
+                <span style={{ color: 'var(--gold)', fontWeight: 700 }}>{formatRating(movie)}</span>
               )}
               {movie?.duration && <span>{formatDuration(movie.duration)}</span>}
             </div>
@@ -203,16 +204,12 @@ export const StackCard = memo(function StackCard({ movie, depth }) {
 // ─── MovieCard (exported, top interactive card) ───────────────────────────────
 
 export const MovieCard = forwardRef(function MovieCard(
-  { movie, onLike, onPass, disabled },
+  { movie, onSwipe, disabled },
   ref
 ) {
   const [isFlipped, setIsFlipped] = useState(false);
 
-  const { cardStyle, likeOpacity, passOpacity, triggerSwipe, handlers } = useSwipe({
-    onSwipeRight: onLike,
-    onSwipeLeft: onPass,
-    disabled,
-  });
+  const { cardStyle, likeOpacity, passOpacity, triggerSwipe, handlers } = useSwipe({ onSwipe, disabled });
 
   const triggerFlip = useCallback(() => setIsFlipped(v => !v), []);
 
@@ -245,9 +242,17 @@ export const MovieCard = forwardRef(function MovieCard(
 
 // ─── SwipeActions (rendered outside the deck by the parent) ──────────────────
 
-export function SwipeActions({ onLike, onPass, onInfo, disabled }) {
+export function SwipeActions({ onLike, onPass, onInfo, onUndo, canUndo, disabled }) {
   return (
     <div className="swipe-actions">
+      <button
+        className="action-btn action-btn-info"
+        onClick={onUndo}
+        disabled={disabled || !canUndo}
+        aria-label="Undo last swipe"
+      >
+        ↩
+      </button>
       <button
         className="action-btn action-btn-pass"
         onClick={onPass}
@@ -257,19 +262,19 @@ export function SwipeActions({ onLike, onPass, onInfo, disabled }) {
         ✕
       </button>
       <button
-        className="action-btn action-btn-info"
-        onClick={onInfo}
-        aria-label="More info"
-      >
-        i
-      </button>
-      <button
         className="action-btn action-btn-like"
         onClick={onLike}
         disabled={disabled}
         aria-label="Like"
       >
         ♥
+      </button>
+      <button
+        className="action-btn action-btn-info"
+        onClick={onInfo}
+        aria-label="More info"
+      >
+        i
       </button>
     </div>
   );

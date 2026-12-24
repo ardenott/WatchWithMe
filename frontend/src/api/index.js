@@ -1,10 +1,11 @@
 const BASE = '/api';
 
-async function request(method, path, body) {
+async function request(method, path, body, userToken) {
   const opts = {
     method,
     headers: { 'Content-Type': 'application/json' },
   };
+  if (userToken) opts.headers['X-User-Token'] = userToken;
   if (body !== undefined) opts.body = JSON.stringify(body);
 
   const res = await fetch(`${BASE}${path}`, opts);
@@ -18,9 +19,8 @@ async function request(method, path, body) {
   return data;
 }
 
-const get = (path) => request('GET', path);
-const post = (path, body) => request('POST', path, body);
-const del = (path, body) => request('DELETE', path, body);
+const get = (path, userToken) => request('GET', path, undefined, userToken);
+const post = (path, body, userToken) => request('POST', path, body, userToken);
 
 // Admin auth
 export const admin = {
@@ -42,31 +42,37 @@ export const auth = {
 
 // Movies
 export const movies = {
-  getAll: (filters = {}) => {
-    const params = new URLSearchParams();
-    if (filters.genres?.length) params.set('genres', filters.genres.join(','));
-    if (filters.decades?.length) params.set('decades', filters.decades.join(','));
-    if (filters.minRating) params.set('minRating', filters.minRating);
-    if (filters.contentRatings?.length) params.set('contentRatings', filters.contentRatings.join(','));
-    if (filters.excludeWatched) params.set('excludeWatched', 'true');
-    const qs = params.toString();
-    return get(`/movies${qs ? '?' + qs : ''}`);
-  },
-  count: () => get('/movies/count'),
+  count: (filters) => get(`/movies/count${filters ? `?filters=${encodeURIComponent(JSON.stringify(filters))}` : ''}`),
   genres: () => get('/movies/genres'),
   contentRatings: () => get('/movies/content-ratings'),
   sync: () => post('/movies/sync'),
-  get: (key) => get(`/movies/${key}`),
+  syncStatus: () => get('/movies/sync'),
 };
+
+/** Wait for the running library sync. Resolves with its count or throws its error. */
+export async function waitForSync() {
+  for (;;) {
+    const { status, count, error } = await movies.syncStatus();
+    if (status === 'error') throw new Error(error);
+    if (status !== 'running') return count;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+}
 
 // Sessions
 export const sessions = {
   create: (data) => post('/sessions', data),
   list: () => get('/sessions'),
-  get: (code) => get(`/sessions/${code}`),
+  get: (code, token) => get(`/sessions/${code}`, token),
   join: (code, name) => post(`/sessions/${code}/join`, { name }),
-  swipe: (code, data) => post(`/sessions/${code}/swipe`, data),
-  getMovies: (code, start, count, userToken) =>
-    get(`/sessions/${code}/movies?start=${start}&count=${count}&userToken=${userToken}`),
-  end: (code, userToken) => del(`/sessions/${code}`, { userToken }),
+  host: (code) => post(`/sessions/${code}/host`),
+  start: (code, token) => post(`/sessions/${code}/start`, {}, token),
+  swipe: (code, token, data) => post(`/sessions/${code}/swipe`, data, token),
+  undo: (code, token) => post(`/sessions/${code}/undo`, {}, token),
+  pick: (code, token, movieKey) => post(`/sessions/${code}/pick`, { movieKey }, token),
+  leave: (code, token) => post(`/sessions/${code}/leave`, {}, token),
+  results: (code, token) => get(`/sessions/${code}/results`, token),
+  getMovies: (code, start, count, token) =>
+    get(`/sessions/${code}/movies?start=${start}&count=${count}`, token),
+  end: (code, token) => request('DELETE', `/sessions/${code}`, undefined, token),
 };

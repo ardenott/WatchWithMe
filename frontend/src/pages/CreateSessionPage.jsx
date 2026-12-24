@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { movies, sessions } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
+import { getSavedName, getToken, saveName, saveToken } from '../utils/session.js';
 import { Navbar } from '../components/Navbar.jsx';
 
 const DECADES = [
@@ -19,6 +20,7 @@ const DECADES = [
 export function CreateSessionPage() {
   const navigate = useNavigate();
   const { showToast } = useApp();
+  const previousCode = useSearchParams()[0].get('from');
 
   const [genres, setGenres] = useState([]);
   const [contentRatings, setContentRatings] = useState([]);
@@ -28,7 +30,7 @@ export function CreateSessionPage() {
   const [selectedContentRatings, setSelectedContentRatings] = useState([]);
   const [matchPercentage, setMatchPercentage] = useState(100);
   const [excludeWatched, setExcludeWatched] = useState(false);
-  const [adminName, setAdminName] = useState('');
+  const [adminName, setAdminName] = useState(getSavedName);
   const [creating, setCreating] = useState(false);
   const [previewCount, setPreviewCount] = useState(null);
 
@@ -38,8 +40,13 @@ export function CreateSessionPage() {
   }, []);
 
   useEffect(() => {
-    const filters = buildFilters();
-    movies.getAll(filters).then(d => setPreviewCount(d.total)).catch(() => {});
+    let current = true;
+    const timer = setTimeout(() => {
+      movies.count(buildFilters())
+        .then(d => { if (current) setPreviewCount(d.count); })
+        .catch(() => {});
+    }, 200);
+    return () => { current = false; clearTimeout(timer); };
   }, [selectedGenres, selectedDecades, minRating, selectedContentRatings, excludeWatched]);
 
   const buildFilters = () => ({
@@ -84,21 +91,13 @@ export function CreateSessionPage() {
         filterConfig: buildFilters(),
         matchPercentage: matchPercentage / 100,
         adminName: adminName.trim(),
+        ...(previousCode && { previousCode, previousToken: getToken(previousCode) }),
       });
 
       // Store user token for this session
-      localStorage.setItem(`session_token_${data.code}`, data.userToken);
-      localStorage.setItem(`session_user_${data.code}`, adminName.trim());
-      localStorage.setItem(`session_admin_${data.code}`, '1');
-
-      navigate(`/session/${data.code}`, {
-        state: {
-          isNew: true,
-          shareUrl: data.shareUrl,
-          userToken: data.userToken,
-          adminName: adminName.trim(),
-        }
-      });
+      saveToken(data.code, data.userToken);
+      saveName(adminName.trim());
+      navigate(`/session/${data.code}`, { replace: true });
     } catch (err) {
       showToast(err.message || 'Failed to create session');
       setCreating(false);

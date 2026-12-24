@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
-import { randomUUID, scrypt, randomBytes, timingSafeEqual } from 'crypto';
+import { randomUUID, scrypt, randomBytes, timingSafeEqual, createHash } from 'crypto';
 import { promisify } from 'util';
 
 const scryptAsync = promisify(scrypt);
@@ -62,6 +62,7 @@ export function initDatabase() {
       actors TEXT DEFAULT '[]',
       countries TEXT DEFAULT '[]',
       view_count INTEGER DEFAULT 0,
+      available INTEGER DEFAULT 1,
       cached_at INTEGER DEFAULT (strftime('%s', 'now'))
     );
 
@@ -76,7 +77,9 @@ export function initDatabase() {
       matched_movie_key TEXT,
       matched_at INTEGER,
       total_movies INTEGER DEFAULT 0,
-      last_activity_at INTEGER DEFAULT (strftime('%s', 'now'))
+      last_activity_at INTEGER DEFAULT (strftime('%s', 'now')),
+      matched_movie TEXT,
+      next_code TEXT
     );
 
     CREATE TABLE IF NOT EXISTS session_users (
@@ -88,6 +91,8 @@ export function initDatabase() {
       joined_at INTEGER DEFAULT (strftime('%s', 'now')),
       is_admin INTEGER DEFAULT 0,
       current_index INTEGER DEFAULT 0,
+      last_seen_at INTEGER,
+      left_at INTEGER,
       FOREIGN KEY (session_id) REFERENCES sessions(id)
     );
 
@@ -102,6 +107,11 @@ export function initDatabase() {
       FOREIGN KEY (session_id) REFERENCES sessions(id),
       FOREIGN KEY (user_id) REFERENCES session_users(id)
     );
+
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      token_hash TEXT PRIMARY KEY,
+      expires_at INTEGER NOT NULL
+    );
   `);
 
   // Migrate existing databases
@@ -111,9 +121,23 @@ export function initDatabase() {
     'ALTER TABLE plex_config ADD COLUMN admin_password_hash TEXT',
     'ALTER TABLE plex_config ADD COLUMN admin_session_token TEXT',
     'ALTER TABLE sessions ADD COLUMN last_activity_at INTEGER',
+    'ALTER TABLE movies_cache ADD COLUMN available INTEGER DEFAULT 1',
+    'ALTER TABLE sessions ADD COLUMN matched_movie TEXT',
+    'ALTER TABLE sessions ADD COLUMN next_code TEXT',
+    'ALTER TABLE session_users ADD COLUMN last_seen_at INTEGER',
+    'ALTER TABLE session_users ADD COLUMN left_at INTEGER',
   ]) {
-    try { db.exec(col); } catch {}
+    try {
+      db.exec(col);
+    } catch (err) {
+      if (!/duplicate column name/i.test(err.message)) throw err;
+    }
   }
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_movies_thumb ON movies_cache(thumb);
+    CREATE INDEX IF NOT EXISTS idx_session_users_session ON session_users(session_id);
+  `);
 
   const existing = db.prepare('SELECT id FROM plex_config WHERE id = 1').get();
   if (!existing) {
@@ -138,7 +162,7 @@ export function updatePlexConfig(fields) {
 
 // --- Admin Auth ---
 export function getAdminCredentials() {
-  return db.prepare('SELECT admin_username, admin_password_hash, admin_session_token FROM plex_config WHERE id = 1').get();
+  return db.prepare('SELECT admin_username, admin_password_hash FROM plex_config WHERE id = 1').get();
 }
 
 export async function hashPassword(password) {
@@ -157,15 +181,40 @@ export function setAdminCredentials(username, passwordHash) {
   db.prepare('UPDATE plex_config SET admin_username = ?, admin_password_hash = ? WHERE id = 1').run(username, passwordHash);
 }
 
-export function setAdminSessionToken(token) {
-  db.prepare('UPDATE plex_config SET admin_session_token = ? WHERE id = 1').run(token);
+const hashToken = (token) => createHash('sha256').update(token).digest('hex');
+
+// Each signed-in device gets its own session, so signing in on one device
+// does not sign out another.
+export function createAdminSession(ttlSeconds) {
+  const token = randomBytes(32).toString('hex');
+  const now = Math.floor(Date.now() / 1000);
+  db.prepare('DELETE FROM admin_sessions WHERE expires_at < ?').run(now);
+  db.prepare('INSERT INTO admin_sessions (token_hash, expires_at) VALUES (?, ?)').run(hashToken(token), now + ttlSeconds);
+  return token;
 }
 
-export function generateSessionToken() {
-  return randomBytes(32).toString('hex');
+export function isValidAdminSession(token) {
+  if (!token) return false;
+  return !!db.prepare('SELECT 1 FROM admin_sessions WHERE token_hash = ? AND expires_at > ?')
+    .get(hashToken(token), Math.floor(Date.now() / 1000));
+}
+
+export function deleteAdminSession(token) {
+  db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').run(hashToken(token));
 }
 
 // --- Movies Cache ---
+/**
+ * Replace the active library with `movies`. Titles no longer in Plex are marked
+ * unavailable rather than deleted, so running sessions and history still resolve.
+ */
+export function replaceMovies(movies) {
+  db.transaction(() => {
+    db.prepare('UPDATE movies_cache SET available = 0').run();
+    upsertMovies(movies);
+  })();
+}
+
 export function upsertMovies(movies) {
   const stmt = db.prepare(`
     INSERT INTO movies_cache (
@@ -182,6 +231,7 @@ export function upsertMovies(movies) {
       genres = excluded.genres, directors = excluded.directors,
       writers = excluded.writers, actors = excluded.actors,
       countries = excluded.countries, view_count = excluded.view_count,
+      available = 1,
       cached_at = strftime('%s', 'now')
   `);
   const insertMany = db.transaction((movies) => {
@@ -197,8 +247,8 @@ export function upsertMovies(movies) {
   insertMany(movies);
 }
 
-export function getMovies(filters = {}) {
-  let query = 'SELECT * FROM movies_cache WHERE 1=1';
+function buildMovieQuery(columns, filters) {
+  let query = `SELECT ${columns} FROM movies_cache WHERE available = 1`;
   const params = [];
 
   if (filters.genres && filters.genres.length > 0) {
@@ -223,7 +273,7 @@ export function getMovies(filters = {}) {
     query += ` AND (view_count = 0 OR view_count IS NULL)`;
   }
   if (filters.minRating) {
-    query += ` AND rating >= ?`;
+    query += ` AND COALESCE(rating, audience_rating) >= ?`;
     params.push(parseFloat(filters.minRating));
   }
   if (filters.contentRatings && filters.contentRatings.length > 0) {
@@ -231,7 +281,21 @@ export function getMovies(filters = {}) {
     params.push(...filters.contentRatings);
   }
 
+  return { query, params };
+}
+
+export function getMovies(filters = {}) {
+  const { query, params } = buildMovieQuery('*', filters);
   return db.prepare(query).all(...params);
+}
+
+export function countMovies(filters = {}) {
+  const { query, params } = buildMovieQuery('COUNT(*) AS count', filters);
+  return db.prepare(query).get(...params).count;
+}
+
+export function isKnownImage(imagePath) {
+  return !!db.prepare('SELECT 1 FROM movies_cache WHERE thumb = ? LIMIT 1').get(imagePath);
 }
 
 export function getMovieByKey(key) {
@@ -244,7 +308,7 @@ export function getMoviesLastCached() {
 }
 
 export function getDistinctGenres() {
-  const movies = db.prepare('SELECT genres FROM movies_cache').all();
+  const movies = db.prepare('SELECT genres FROM movies_cache WHERE available = 1').all();
   const genreSet = new Set();
   for (const m of movies) {
     try {
@@ -255,7 +319,7 @@ export function getDistinctGenres() {
 }
 
 export function getDistinctContentRatings() {
-  const rows = db.prepare('SELECT DISTINCT content_rating FROM movies_cache WHERE content_rating IS NOT NULL').all();
+  const rows = db.prepare('SELECT DISTINCT content_rating FROM movies_cache WHERE available = 1 AND content_rating IS NOT NULL').all();
   return rows.map(r => r.content_rating).filter(Boolean).sort();
 }
 
@@ -286,6 +350,10 @@ export function touchSession(code) {
   db.prepare(`UPDATE sessions SET last_activity_at = strftime('%s', 'now') WHERE code = ?`).run(code);
 }
 
+export function getLiveSessions() {
+  return db.prepare("SELECT * FROM sessions WHERE status IN ('waiting', 'active')").all();
+}
+
 export function getExpiredSessions(timeoutSeconds) {
   const cutoff = Math.floor(Date.now() / 1000) - timeoutSeconds;
   return db.prepare(`
@@ -298,18 +366,18 @@ export function getExpiredSessions(timeoutSeconds) {
 // --- Session Users ---
 export function createSessionUser(sessionId, name, userToken, isAdmin = 0) {
   const result = db.prepare(`
-    INSERT INTO session_users (session_id, name, user_token, is_admin)
-    VALUES (?, ?, ?, ?)
+    INSERT INTO session_users (session_id, name, user_token, is_admin, last_seen_at)
+    VALUES (?, ?, ?, ?, strftime('%s', 'now'))
   `).run(sessionId, name, userToken, isAdmin ? 1 : 0);
   return result.lastInsertRowid;
 }
 
 export function getSessionUser(userToken) {
-  return db.prepare('SELECT * FROM session_users WHERE user_token = ?').get(userToken);
+  return db.prepare('SELECT * FROM session_users WHERE user_token = ? AND left_at IS NULL').get(userToken);
 }
 
 export function getSessionUsers(sessionId) {
-  return db.prepare('SELECT * FROM session_users WHERE session_id = ?').all(sessionId);
+  return db.prepare('SELECT * FROM session_users WHERE session_id = ? AND left_at IS NULL').all(sessionId);
 }
 
 export function updateSessionUser(userToken, fields) {
@@ -318,47 +386,31 @@ export function updateSessionUser(userToken, fields) {
   db.prepare(`UPDATE session_users SET ${sets} WHERE user_token = ?`).run(...values, userToken);
 }
 
+export function touchUser(userId) {
+  db.prepare("UPDATE session_users SET last_seen_at = strftime('%s', 'now') WHERE id = ?").run(userId);
+}
+
 // --- Swipes ---
-export function recordSwipe(sessionId, userId, movieKey, liked) {
-  try {
-    db.prepare(`
-      INSERT INTO swipes (session_id, user_id, movie_plex_key, liked)
-      VALUES (?, ?, ?, ?)
-      ON CONFLICT(session_id, user_id, movie_plex_key) DO UPDATE SET liked = excluded.liked
-    `).run(sessionId, userId, movieKey, liked ? 1 : 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
+export const recordSwipe = (sessionId, user, movieKey, liked, index) => db.transaction(() => {
+  db.prepare(`
+    INSERT INTO swipes (session_id, user_id, movie_plex_key, liked)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(session_id, user_id, movie_plex_key) DO UPDATE SET liked = excluded.liked
+  `).run(sessionId, user.id, movieKey, liked ? 1 : 0);
+  db.prepare('UPDATE session_users SET current_index = MAX(current_index, ?) WHERE id = ?').run(index + 1, user.id);
+})();
 
-export function checkForMatch(sessionId, matchPercentage) {
-  const session = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId);
-  if (!session || session.status !== 'active') return null;
+export const undoSwipe = (sessionId, user, movieKey) => db.transaction(() => {
+  db.prepare('DELETE FROM swipes WHERE session_id = ? AND user_id = ? AND movie_plex_key = ?').run(sessionId, user.id, movieKey);
+  db.prepare('UPDATE session_users SET current_index = current_index - 1 WHERE id = ?').run(user.id);
+})();
 
-  const movieOrder = JSON.parse(session.movie_order);
-  const users = db.prepare('SELECT * FROM session_users WHERE session_id = ?').all(sessionId);
-  const totalUsers = users.length;
-  if (totalUsers === 0) return null;
-
-  const required = Math.max(1, Math.ceil(totalUsers * matchPercentage));
-
-  for (const movieKey of movieOrder) {
-    const likes = db.prepare(`
-      SELECT COUNT(*) as count FROM swipes
-      WHERE session_id = ? AND movie_plex_key = ? AND liked = 1
-    `).get(sessionId, movieKey);
-
-    if (likes.count >= required) {
-      return movieKey;
-    }
-  }
-  return null;
-}
-
-export function getSessionStats(sessionId) {
-  const swipedCount = db.prepare(`
-    SELECT COUNT(DISTINCT movie_plex_key) as count FROM swipes WHERE session_id = ?
-  `).get(sessionId);
-  return { swipedMovies: swipedCount.count };
+/** Every like in the session from people who haven't left. */
+export function getLikes(sessionId) {
+  return db.prepare(`
+    SELECT s.movie_plex_key AS movieKey, u.id AS userId, u.name
+    FROM swipes s JOIN session_users u ON u.id = s.user_id
+    WHERE s.session_id = ? AND s.liked = 1 AND u.left_at IS NULL
+    ORDER BY u.id
+  `).all(sessionId);
 }

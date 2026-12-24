@@ -6,7 +6,7 @@ const AppContext = createContext(null);
 export function AppProvider({ children }) {
   const [plexConfigured, setPlexConfigured] = useState(false);
   const [serverName, setServerName] = useState(null);
-  const [movieCount, setMovieCount] = useState(0);
+  const [statusFailed, setStatusFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [adminLoggedIn, setAdminLoggedIn] = useState(false);
   const [hasAdminPassword, setHasAdminPassword] = useState(false);
@@ -19,10 +19,12 @@ export function AppProvider({ children }) {
       setServerName(plexData.serverName);
       setAdminLoggedIn(adminData.loggedIn);
       setHasAdminPassword(adminData.hasPassword);
+      setStatusFailed(false);
     } catch {
       setPlexConfigured(false);
       setAdminLoggedIn(false);
       setHasAdminPassword(false);
+      setStatusFailed(true);
     } finally {
       setLoading(false);
     }
@@ -36,7 +38,7 @@ export function AppProvider({ children }) {
   }, []);
 
   const showToast = useCallback((message) => {
-    const id = Date.now();
+    const id = `${Date.now()}-${Math.random()}`;
     setToasts(t => [...t, { id, message }]);
     setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 3000);
   }, []);
@@ -45,8 +47,7 @@ export function AppProvider({ children }) {
     <AppContext.Provider value={{
       plexConfigured,
       serverName,
-      movieCount,
-      setMovieCount,
+      statusFailed,
       loading,
       adminLoggedIn,
       hasAdminPassword,

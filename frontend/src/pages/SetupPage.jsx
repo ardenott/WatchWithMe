@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { auth, movies } from '../api/index.js';
+import { auth, waitForSync } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
 
 const POLL_INTERVAL = 2000;
@@ -54,12 +54,10 @@ export function SetupPage() {
         if (data.authenticated) {
           clearInterval(pollRef.current);
           sessionStorage.removeItem('plexPinId');
-          if (data.servers?.length === 1) {
-            handleServerSelect(data.servers[0]);
-          } else {
-            setServers(data.servers || []);
-            setStep('servers');
-          }
+          // Show the list even for one server, so a failed connection can be retried
+          setServers(data.servers || []);
+          setStep('servers');
+          if (data.servers?.length === 1) handleServerSelect(data.servers[0]);
         }
       } catch (err) {
         clearInterval(pollRef.current);
@@ -96,15 +94,11 @@ export function SetupPage() {
     setStep('syncing');
     try {
       await auth.saveLibrary(library.key || library.id);
-      // Wait a moment then check movie count
-      setTimeout(async () => {
-        const count = await movies.count();
-        setMovieCount(count.count);
-        await checkStatus();
-        setStep('done');
-      }, 3000);
+      setMovieCount(await waitForSync());
+      await checkStatus();
+      setStep('done');
     } catch (err) {
-      setError(err.message || 'Failed to set library');
+      setError(err.message ? `Sync failed: ${err.message}` : 'Failed to set library');
       setStep('library');
     }
   };

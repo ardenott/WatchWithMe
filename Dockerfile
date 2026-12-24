@@ -1,20 +1,20 @@
 # ---- Build frontend ----
-FROM node:20-alpine AS frontend-builder
+FROM node:24-alpine AS frontend-builder
 WORKDIR /app/frontend
 
-COPY frontend/package.json ./
-RUN npm install
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
 
 COPY frontend/ ./
 RUN npm run build
 
 # ---- Production image ----
-FROM node:20-alpine AS production
+FROM node:24-alpine AS production
 WORKDIR /app
 
 # Install backend dependencies
-COPY backend/package.json ./backend/
-RUN cd backend && npm install --omit=dev
+COPY backend/package.json backend/package-lock.json ./backend/
+RUN cd backend && npm ci --omit=dev
 
 # Copy backend source
 COPY backend/src ./backend/src
