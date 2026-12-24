@@ -8,6 +8,7 @@ import {
   getLibraries,
 } from '../services/plex.js';
 import {
+  deleteAllUserSessions,
   getPlexConfig,
   updatePlexConfig,
 } from '../db/index.js';
@@ -89,7 +90,10 @@ router.post('/server', requireAdmin, async (req, res) => {
     }
 
     // Movie IDs are only unique within one server, so live sessions can't carry over
-    if (config.machine_identifier && config.machine_identifier !== machineIdentifier) endAllSessions();
+    if (config.machine_identifier && config.machine_identifier !== machineIdentifier) {
+      endAllSessions();
+      deleteAllUserSessions();
+    }
 
     updatePlexConfig({
       server_url: serverUrl,

@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import { randomInt, randomUUID } from 'crypto';
 import { rateLimit } from 'express-rate-limit';
-import { isAdminRequest, requireAdmin } from '../middleware/requireAdmin.js';
+import { getAccountFor, requireAccount } from '../middleware/account.js';
 import {
   createSession,
   getSession,
-  getSessions,
+  getSessionsByOwner,
+  getUser,
   updateSession,
   touchSession,
   touchUser,
@@ -59,14 +60,15 @@ const guestLimiter = rateLimit({
   limit: 30,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
-  skip: (req) => !!req.user || req.isAdmin,
+  skip: (req) => !!req.user || req.isOwner,
   message: { error: 'Too many requests — slow down' },
 });
 
 // Resolve the caller and session for every /:code route
 router.param('code', (req, res, next, code) => {
-  req.isAdmin = isAdminRequest(req);
   const session = getSession(code.toUpperCase());
+  const account = getAccountFor(req);
+  req.isOwner = !!session && !!account && session.owner_user_id === account.userId;
   const user = getSessionUser(req.get('X-User-Token') || '');
   if (session && user?.session_id === session.id) req.user = user;
 
@@ -99,8 +101,16 @@ function requireActive(req, res, next) {
   next();
 }
 
-// POST /api/sessions - Create a new session (admin only)
-router.post('/', requireAdmin, (req, res) => {
+const createLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many new sessions — try again later' },
+});
+
+// POST /api/sessions - Create a new session (admin or Plex user)
+router.post('/', requireAccount, createLimiter, (req, res) => {
   if (!getPlexConfig()?.auth_token) {
     return res.status(401).json({ error: 'Plex not configured' });
   }
@@ -110,6 +120,10 @@ router.post('/', requireAdmin, (req, res) => {
     return res.status(400).json({ error: 'Invalid match threshold' });
   }
   const filterConfig = sanitizeFilters(req.body.filterConfig);
+  const { userId: ownerId } = req.account;
+  if (filterConfig.excludeWatched && ownerId && getUser(ownerId).watched_synced_at === null) {
+    return res.status(400).json({ error: "Your watch history isn't available — turn off Hide watched" });
+  }
 
   let code;
   let attempts = 0;
@@ -118,13 +132,13 @@ router.post('/', requireAdmin, (req, res) => {
     if (++attempts > 100) return res.status(500).json({ error: 'Could not generate unique code' });
   } while (getSession(code));
 
-  const movies = getMovies(filterConfig);
+  const movies = getMovies(filterConfig, ownerId);
   if (movies.length === 0) {
     return res.status(400).json({ error: 'No movies match the selected filters' });
   }
   const movieOrder = shuffleArray(movies.map(m => m.plex_rating_key));
 
-  const sessionId = createSession(code, filterConfig, matchPercentage);
+  const sessionId = createSession(code, filterConfig, matchPercentage, ownerId);
   updateSession(code, {
     movie_order: JSON.stringify(movieOrder),
     total_movies: movieOrder.length,
@@ -147,9 +161,9 @@ router.post('/', requireAdmin, (req, res) => {
   res.json({ code, userToken, userId, totalMovies: movieOrder.length });
 });
 
-// GET /api/sessions - Get session history
-router.get('/', requireAdmin, (req, res) => {
-  const sessions = getSessions().map(s => {
+// GET /api/sessions - The signed-in account's own sessions
+router.get('/', requireAccount, (req, res) => {
+  const sessions = getSessionsByOwner(req.account.userId).map(s => {
     const movie = getMatchedMovie(s);
     return {
       id: s.id,
@@ -172,10 +186,11 @@ router.get('/:code', (req, res) => {
     totalMovies: session.total_movies,
     userCount: getSessionUsers(session.id).length,
   };
-  if (!user && !req.isAdmin) return res.json(info);
+  if (!user && !req.isOwner) return res.json(info);
 
   res.json({
     ...info,
+    isOwner: req.isOwner,
     matchPercentage: session.match_percentage,
     users: describeUsers(session),
     matchedMovie: getMatchedMovie(session),
@@ -200,8 +215,9 @@ router.post('/:code/join', (req, res) => {
   res.json({ userToken, userId });
 });
 
-// POST /api/sessions/:code/host - Let the admin resume as host on another device
-router.post('/:code/host', requireAdmin, (req, res) => {
+// POST /api/sessions/:code/host - Let whoever created it resume as host on another device
+router.post('/:code/host', (req, res) => {
+  if (!req.isOwner) return res.status(403).json({ error: 'Only the host can do that' });
   const host = getSessionUsers(req.session.id).find(u => u.is_admin === 1);
   if (!host) return res.status(404).json({ error: 'Host not found' });
   res.json({ userToken: host.user_token });
@@ -264,7 +280,7 @@ router.post('/:code/undo', requireMember, requireActive, (req, res) => {
 
 // GET /api/sessions/:code/results - Most-liked movies so far
 router.get('/:code/results', (req, res) => {
-  if (!req.user && !req.isAdmin) return res.status(403).json({ error: 'Not in this session' });
+  if (!req.user && !req.isOwner) return res.status(403).json({ error: 'Not in this session' });
   res.json({ results: getResults(req.session) });
 });
 

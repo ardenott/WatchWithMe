@@ -79,7 +79,8 @@ export function initDatabase() {
       total_movies INTEGER DEFAULT 0,
       last_activity_at INTEGER DEFAULT (strftime('%s', 'now')),
       matched_movie TEXT,
-      next_code TEXT
+      next_code TEXT,
+      owner_user_id INTEGER -- users.id, or NULL for the admin
     );
 
     CREATE TABLE IF NOT EXISTS session_users (
@@ -108,6 +109,31 @@ export function initDatabase() {
       FOREIGN KEY (user_id) REFERENCES session_users(id)
     );
 
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY,
+      plex_id TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      blocked INTEGER DEFAULT 0,
+      created_at INTEGER DEFAULT (strftime('%s', 'now')),
+      last_login_at INTEGER,
+      server_token TEXT, -- only valid for this Plex server, not the person's account
+      watched_synced_at INTEGER
+    );
+
+    CREATE TABLE IF NOT EXISTS user_watched (
+      user_id INTEGER NOT NULL,
+      movie_key TEXT NOT NULL,
+      PRIMARY KEY (user_id, movie_key),
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    ) WITHOUT ROWID;
+
+    CREATE TABLE IF NOT EXISTS user_sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+
     CREATE TABLE IF NOT EXISTS admin_sessions (
       token_hash TEXT PRIMARY KEY,
       expires_at INTEGER NOT NULL
@@ -124,6 +150,9 @@ export function initDatabase() {
     'ALTER TABLE movies_cache ADD COLUMN available INTEGER DEFAULT 1',
     'ALTER TABLE sessions ADD COLUMN matched_movie TEXT',
     'ALTER TABLE sessions ADD COLUMN next_code TEXT',
+    'ALTER TABLE sessions ADD COLUMN owner_user_id INTEGER',
+    'ALTER TABLE users ADD COLUMN server_token TEXT',
+    'ALTER TABLE users ADD COLUMN watched_synced_at INTEGER',
     'ALTER TABLE session_users ADD COLUMN last_seen_at INTEGER',
     'ALTER TABLE session_users ADD COLUMN left_at INTEGER',
   ]) {
@@ -203,6 +232,81 @@ export function deleteAdminSession(token) {
   db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').run(hashToken(token));
 }
 
+// --- Plex Users ---
+export function upsertUser(plexId, name) {
+  return db.prepare(`
+    INSERT INTO users (plex_id, name, last_login_at) VALUES (?, ?, strftime('%s', 'now'))
+    ON CONFLICT(plex_id) DO UPDATE SET name = excluded.name, last_login_at = excluded.last_login_at
+    RETURNING *
+  `).get(plexId, name);
+}
+
+export function getUser(userId) {
+  return db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+}
+
+export function setServerToken(userId, token) {
+  db.prepare('UPDATE users SET server_token = ? WHERE id = ?').run(token, userId);
+}
+
+/** Forget the Plex tokens of anyone who is no longer signed in anywhere. */
+function dropUnusedTokens() {
+  db.prepare('UPDATE users SET server_token = NULL WHERE id NOT IN (SELECT user_id FROM user_sessions)').run();
+}
+
+export const setWatched = (userId, movieKeys) => db.transaction(() => {
+  db.prepare('DELETE FROM user_watched WHERE user_id = ?').run(userId);
+  const insert = db.prepare('INSERT OR IGNORE INTO user_watched (user_id, movie_key) VALUES (?, ?)');
+  for (const key of movieKeys) insert.run(userId, key);
+  db.prepare("UPDATE users SET watched_synced_at = strftime('%s', 'now') WHERE id = ?").run(userId);
+})();
+
+export function getUsers() {
+  return db.prepare(`
+    SELECT u.id, u.name, u.blocked, u.last_login_at,
+      (SELECT COUNT(*) FROM sessions s WHERE s.owner_user_id = u.id) AS session_count
+    FROM users u ORDER BY u.name COLLATE NOCASE
+  `).all().map(u => ({ ...u, blocked: u.blocked === 1 }));
+}
+
+export const setUserBlocked = (userId, blocked) => db.transaction(() => {
+  db.prepare('UPDATE users SET blocked = ? WHERE id = ?').run(blocked ? 1 : 0, userId);
+  if (blocked) db.prepare('DELETE FROM user_sessions WHERE user_id = ?').run(userId);
+  dropUnusedTokens();
+})();
+
+export function createUserSession(userId, ttlSeconds) {
+  const token = randomBytes(32).toString('hex');
+  const now = Math.floor(Date.now() / 1000);
+  db.prepare('DELETE FROM user_sessions WHERE expires_at < ?').run(now);
+  db.prepare('INSERT INTO user_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)')
+    .run(hashToken(token), userId, now + ttlSeconds);
+  dropUnusedTokens();
+  return token;
+}
+
+export function getUserBySession(token) {
+  return db.prepare(`
+    SELECT u.* FROM user_sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.token_hash = ? AND s.expires_at > ? AND u.blocked = 0
+  `).get(hashToken(token), Math.floor(Date.now() / 1000));
+}
+
+export function deleteUserSession(token) {
+  db.prepare('DELETE FROM user_sessions WHERE token_hash = ?').run(hashToken(token));
+  dropUnusedTokens();
+}
+
+/** Sign out all Plex users, e.g. because access depended on a server no longer in use. */
+export function deleteAllUserSessions() {
+  db.transaction(() => {
+    db.prepare('DELETE FROM user_sessions').run();
+    // Movie IDs belong to one server, so watch history can't carry over either
+    db.prepare('DELETE FROM user_watched').run();
+    db.prepare('UPDATE users SET server_token = NULL, watched_synced_at = NULL').run();
+  })();
+}
+
 // --- Movies Cache ---
 /**
  * Replace the active library with `movies`. Titles no longer in Plex are marked
@@ -247,7 +351,8 @@ export function upsertMovies(movies) {
   insertMany(movies);
 }
 
-function buildMovieQuery(columns, filters) {
+/** "Watched" means by `userId`, or by the admin when that is null. */
+function buildMovieQuery(columns, filters, userId) {
   let query = `SELECT ${columns} FROM movies_cache WHERE available = 1`;
   const params = [];
 
@@ -269,7 +374,10 @@ function buildMovieQuery(columns, filters) {
     }
     query += ` AND (${clauses.join(' OR ')})`;
   }
-  if (filters.excludeWatched) {
+  if (filters.excludeWatched && userId) {
+    query += ' AND plex_rating_key NOT IN (SELECT movie_key FROM user_watched WHERE user_id = ?)';
+    params.push(userId);
+  } else if (filters.excludeWatched) {
     query += ` AND (view_count = 0 OR view_count IS NULL)`;
   }
   if (filters.minRating) {
@@ -284,13 +392,13 @@ function buildMovieQuery(columns, filters) {
   return { query, params };
 }
 
-export function getMovies(filters = {}) {
-  const { query, params } = buildMovieQuery('*', filters);
+export function getMovies(filters = {}, userId = null) {
+  const { query, params } = buildMovieQuery('*', filters, userId);
   return db.prepare(query).all(...params);
 }
 
-export function countMovies(filters = {}) {
-  const { query, params } = buildMovieQuery('COUNT(*) AS count', filters);
+export function countMovies(filters = {}, userId = null) {
+  const { query, params } = buildMovieQuery('COUNT(*) AS count', filters, userId);
   return db.prepare(query).get(...params).count;
 }
 
@@ -324,11 +432,11 @@ export function getDistinctContentRatings() {
 }
 
 // --- Sessions ---
-export function createSession(code, filterConfig, matchPercentage) {
+export function createSession(code, filterConfig, matchPercentage, ownerUserId = null) {
   const result = db.prepare(`
-    INSERT INTO sessions (code, filter_config, match_percentage)
-    VALUES (?, ?, ?)
-  `).run(code, JSON.stringify(filterConfig), matchPercentage);
+    INSERT INTO sessions (code, filter_config, match_percentage, owner_user_id)
+    VALUES (?, ?, ?, ?)
+  `).run(code, JSON.stringify(filterConfig), matchPercentage, ownerUserId);
   return result.lastInsertRowid;
 }
 
@@ -336,8 +444,9 @@ export function getSession(code) {
   return db.prepare('SELECT * FROM sessions WHERE code = ?').get(code);
 }
 
-export function getSessions() {
-  return db.prepare('SELECT * FROM sessions ORDER BY created_at DESC LIMIT 100').all();
+/** One account's sessions. A null owner means the admin. */
+export function getSessionsByOwner(ownerUserId) {
+  return db.prepare('SELECT * FROM sessions WHERE owner_user_id IS ? ORDER BY created_at DESC, id DESC LIMIT 100').all(ownerUserId);
 }
 
 export function updateSession(code, fields) {

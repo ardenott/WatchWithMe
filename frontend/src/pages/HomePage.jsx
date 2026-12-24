@@ -15,7 +15,7 @@ function timeAgo(ts) {
 
 export function HomePage() {
   const navigate = useNavigate();
-  const { showToast } = useApp();
+  const { account, showToast } = useApp();
   const [history, setHistory] = useState([]);
   const [movieCount, setMovieCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
@@ -45,7 +45,7 @@ export function HomePage() {
   return (
     <div className="home-page">
       <Navbar
-        actions={
+        actions={account.isAdmin && (
           <button
             className="btn btn-ghost btn-sm"
             onClick={handleSync}
@@ -54,7 +54,7 @@ export function HomePage() {
           >
             {syncing ? '⟳' : '↻'}
           </button>
-        }
+        )}
       />
 
       <div className="home-content">
@@ -62,14 +62,14 @@ export function HomePage() {
           <h2>What are we watching?</h2>
           <p>
             {movieCount > 0
-              ? `${movieCount.toLocaleString()} movies in your library`
+              ? `${movieCount.toLocaleString()} movies ${account.isAdmin ? 'in your library' : 'to choose from'}`
               : 'No movies synced yet'}
           </p>
         </div>
 
         {movieCount === 0 && (
           <div className="sync-banner">
-            ⚠️ No movies found. Try syncing your library.
+            ⚠️ No movies found. {account.isAdmin ? 'Try syncing your library.' : 'Ask the host to sync the library.'}
           </div>
         )}
 
@@ -86,7 +86,7 @@ export function HomePage() {
         </button>
 
         <div>
-          <div className="home-section-title">Recent Sessions</div>
+          <div className="home-section-title">Your Sessions</div>
           {history.length === 0 ? (
             <div className="empty-state">
               <div className="empty-state-icon">📋</div>

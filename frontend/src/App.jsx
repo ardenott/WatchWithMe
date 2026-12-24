@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { useApp } from './context/AppContext.jsx';
 import { AdminLoginPage } from './pages/AdminLoginPage.jsx';
+import { PlexLoginPage } from './pages/PlexLoginPage.jsx';
+import { UsersPage } from './pages/UsersPage.jsx';
 import { SetupPage } from './pages/SetupPage.jsx';
 import { HomePage } from './pages/HomePage.jsx';
 import { CreateSessionPage } from './pages/CreateSessionPage.jsx';
@@ -31,31 +33,25 @@ function RequireAdmin({ children }) {
 }
 
 function RequireSetup({ children }) {
-  const { plexConfigured, loading } = useApp();
-  const navigate = useNavigate();
+  const { account, plexConfigured, loading } = useApp();
+  if (loading) return <div className="loading"><div className="spinner" /></div>;
+  if (plexConfigured) return children;
+  if (account?.isAdmin) return <Navigate to="/setup" replace />;
+  return <div className="loading"><span>The host is still setting up the library. Check back soon.</span></div>;
+}
 
-  useEffect(() => {
-    if (!loading && !plexConfigured) {
-      navigate('/setup');
-    }
-  }, [plexConfigured, loading]);
-
-  if (loading || !plexConfigured) {
-    return (
-      <div className="loading">
-        <div className="spinner" />
-      </div>
-    );
-  }
-
-  return children;
+/** The admin or a signed-in Plex user. */
+function RequireAccount({ children }) {
+  const { account, loading } = useApp();
+  if (loading) return <div className="loading"><div className="spinner" /></div>;
+  return account ? children : <Navigate to="/" replace />;
 }
 
 /** Guests land on the code screen; a brand new install goes to admin setup. */
 function Landing() {
-  const { adminLoggedIn, hasAdminPassword, loading, statusFailed } = useApp();
+  const { account, hasAdminPassword, loading, statusFailed } = useApp();
   if (loading) return <div className="loading"><div className="spinner" /></div>;
-  if (adminLoggedIn) return <RequireSetup><HomePage /></RequireSetup>;
+  if (account) return <RequireSetup><HomePage /></RequireSetup>;
   if (!hasAdminPassword && !statusFailed) return <Navigate to="/admin/login" replace />;
   return <EnterCodePage />;
 }
@@ -72,6 +68,8 @@ export default function App() {
           </RequireAdmin>
         }
       />
+      <Route path="/login" element={<PlexLoginPage />} />
+      <Route path="/users" element={<RequireAdmin><UsersPage /></RequireAdmin>} />
       <Route path="/join" element={<EnterCodePage />} />
       <Route path="/join/:code" element={<JoinPage />} />
       <Route
@@ -81,11 +79,11 @@ export default function App() {
       <Route
         path="/create"
         element={
-          <RequireAdmin>
+          <RequireAccount>
             <RequireSetup>
               <CreateSessionPage />
             </RequireSetup>
-          </RequireAdmin>
+          </RequireAccount>
         }
       />
       <Route path="/session/:code" element={<SessionPage />} />

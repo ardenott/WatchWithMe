@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const PLEX_TV_BASE = 'https://plex.tv/api/v2';
+const PLEX_TV_BASE = process.env.PLEX_TV_URL || 'https://plex.tv/api/v2'; // overridden in tests
 const APP_NAME = 'WatchWithMe';
 const APP_VERSION = '1.0.0';
 const PLATFORM = 'Web';
@@ -45,6 +45,15 @@ export async function checkPin(clientId, pinId) {
     headers: plexHeaders(clientId),
   });
   return res.data; // { authToken: null | 'token...' }
+}
+
+// Get the account a token belongs to
+export async function getAccount(clientId, authToken) {
+  const res = await axios.get(`${PLEX_TV_BASE}/user`, {
+    headers: plexHeaders(clientId, authToken),
+    timeout: 10000,
+  });
+  return res.data; // { id, username, title, ... }
 }
 
 // Get the user's Plex servers
@@ -94,8 +103,8 @@ export async function getLibraries(serverUrl, authToken) {
   return sections.filter(s => s.type === 'movie');
 }
 
-// Fetch all movies from a library section, with pagination
-export async function fetchAllMovies(serverUrl, authToken, sectionId) {
+// Fetch a library section as Plex returns it, with pagination
+async function fetchSection(serverUrl, authToken, sectionId) {
   const PAGE_SIZE = 200;
   let offset = 0;
   let allMovies = [];
@@ -119,7 +128,17 @@ export async function fetchAllMovies(serverUrl, authToken, sectionId) {
     offset += PAGE_SIZE;
   }
 
-  return allMovies.map(normalizePlexMovie);
+  return allMovies;
+}
+
+export async function fetchAllMovies(serverUrl, authToken, sectionId) {
+  return (await fetchSection(serverUrl, authToken, sectionId)).map(normalizePlexMovie);
+}
+
+// Keys of the movies watched by whoever the token belongs to
+export async function fetchWatchedKeys(serverUrl, userToken, sectionId) {
+  const movies = await fetchSection(serverUrl, userToken, sectionId);
+  return movies.filter(m => m.viewCount > 0).map(m => String(m.ratingKey));
 }
 
 function normalizePlexMovie(m) {

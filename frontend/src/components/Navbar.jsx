@@ -3,11 +3,11 @@ import { useApp } from '../context/AppContext.jsx';
 
 export function Navbar({ title, backTo, actions }) {
   const navigate = useNavigate();
-  const { plexConfigured, serverName, adminLoggedIn, handleAdminLogout } = useApp();
+  const { plexConfigured, serverName, account, handleLogout } = useApp();
 
   const onLogout = async () => {
-    await handleAdminLogout();
-    navigate('/admin/login');
+    await handleLogout();
+    navigate('/');
   };
 
   return (
@@ -34,12 +34,17 @@ export function Navbar({ title, backTo, actions }) {
 
       <div className="navbar-actions">
         {actions}
-        {plexConfigured && serverName && !title && (
+        {account?.isAdmin && !title && (
+          <Link to="/users" style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textDecoration: 'none' }}>
+            Users
+          </Link>
+        )}
+        {account?.isAdmin && plexConfigured && serverName && !title && (
           <Link to="/setup" style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textDecoration: 'none' }}>
             {serverName}
           </Link>
         )}
-        {adminLoggedIn && (
+        {account && (
           <button
             className="btn btn-ghost"
             style={{ fontSize: '0.75rem', padding: '0.25rem 0.5rem' }}

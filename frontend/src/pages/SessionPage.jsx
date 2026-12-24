@@ -24,7 +24,7 @@ export function SessionPage() {
 
 function SessionView({ code }) {
   const navigate = useNavigate();
-  const { showToast, adminLoggedIn, loading: appLoading } = useApp();
+  const { showToast } = useApp();
   const copyInvite = useCopyInvite(code);
 
   const [userToken, setUserToken] = useState(() => getToken(code));
@@ -55,7 +55,7 @@ function SessionView({ code }) {
           setUserToken(null);
           return;
         }
-        if (adminLoggedIn && !isOver(data.status)) {
+        if (data.isOwner && !isOver(data.status)) {
           // The host, on a device that hasn't opened this session before
           const host = await sessions.host(code);
           saveToken(code, host.userToken);
@@ -74,11 +74,9 @@ function SessionView({ code }) {
       if (err.status === 404) navigate(`/join/${code}`, { replace: true });
       else setFailed(true);
     }
-  }, [code, userToken, adminLoggedIn, navigate]);
+  }, [code, userToken, navigate]);
 
-  useEffect(() => {
-    if (!appLoading) refresh();
-  }, [refresh, appLoading]);
+  useEffect(() => { refresh(); }, [refresh]);
 
   const goToNext = useCallback(async (nextCode) => {
     if (getToken(nextCode)) return navigate(`/session/${nextCode}`);

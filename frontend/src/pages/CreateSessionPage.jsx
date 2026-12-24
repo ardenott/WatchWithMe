@@ -19,7 +19,7 @@ const DECADES = [
 
 export function CreateSessionPage() {
   const navigate = useNavigate();
-  const { showToast } = useApp();
+  const { account, showToast } = useApp();
   const previousCode = useSearchParams()[0].get('from');
 
   const [genres, setGenres] = useState([]);
@@ -30,11 +30,15 @@ export function CreateSessionPage() {
   const [selectedContentRatings, setSelectedContentRatings] = useState([]);
   const [matchPercentage, setMatchPercentage] = useState(100);
   const [excludeWatched, setExcludeWatched] = useState(false);
-  const [adminName, setAdminName] = useState(getSavedName);
+  const [watched, setWatched] = useState('checking'); // checking | ready | unavailable
+  const [adminName, setAdminName] = useState(() => getSavedName() || account.name || '');
   const [creating, setCreating] = useState(false);
   const [previewCount, setPreviewCount] = useState(null);
 
   useEffect(() => {
+    movies.watched()
+      .then(d => setWatched(d.available ? 'ready' : 'unavailable'))
+      .catch(() => setWatched('unavailable'));
     movies.genres().then(d => setGenres(d.genres || [])).catch(() => {});
     movies.contentRatings().then(d => setContentRatings(d.ratings || [])).catch(() => {});
   }, []);
@@ -192,12 +196,20 @@ export function CreateSessionPage() {
         <div className="filter-section">
           <div className="filter-section-title">👁 Watched</div>
           <div className="chip-group">
-            <div
-              className={`chip ${excludeWatched ? 'active' : ''}`}
-              onClick={() => setExcludeWatched(v => !v)}
-            >
-              Hide watched
-            </div>
+            {watched === 'ready' ? (
+              <div
+                className={`chip ${excludeWatched ? 'active' : ''}`}
+                onClick={() => setExcludeWatched(v => !v)}
+              >
+                Hide movies I've watched
+              </div>
+            ) : (
+              <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                {watched === 'checking'
+                  ? 'Checking your Plex history…'
+                  : "Couldn't get your Plex history. Try signing out and back in."}
+              </span>
+            )}
           </div>
         </div>
 

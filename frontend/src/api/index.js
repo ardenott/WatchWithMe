@@ -30,6 +30,16 @@ export const admin = {
   logout: () => post('/admin/logout'),
 };
 
+// Signed-in account (admin or Plex user)
+export const account = {
+  get: () => get('/account'),
+  login: () => post('/account/login', {}),
+  checkLogin: () => post('/account/login/check', {}),
+  logout: () => post('/account/logout'),
+  users: () => get('/account/users'),
+  setBlocked: (id, blocked) => post(`/account/users/${id}/blocked`, { blocked }),
+};
+
 // Auth
 export const auth = {
   status: () => get('/auth/status'),
@@ -43,6 +53,7 @@ export const auth = {
 // Movies
 export const movies = {
   count: (filters) => get(`/movies/count${filters ? `?filters=${encodeURIComponent(JSON.stringify(filters))}` : ''}`),
+  watched: () => get('/movies/watched'),
   genres: () => get('/movies/genres'),
   contentRatings: () => get('/movies/content-ratings'),
   sync: () => post('/movies/sync'),

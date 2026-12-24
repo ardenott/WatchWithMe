@@ -12,7 +12,7 @@ import { ADMIN_COOKIE, getCookie, isAdminRequest } from '../middleware/requireAd
 
 const router = Router();
 
-const SESSION_SECONDS = 7 * 24 * 60 * 60;
+export const ADMIN_SESSION_SECONDS = 7 * 24 * 60 * 60;
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -27,7 +27,7 @@ function setAuthCookie(res, token, req) {
     httpOnly: true,
     secure: req.secure,
     sameSite: 'strict',
-    maxAge: SESSION_SECONDS * 1000,
+    maxAge: ADMIN_SESSION_SECONDS * 1000,
     path: '/',
   });
 }
@@ -68,7 +68,7 @@ router.post('/setup', loginLimiter, async (req, res) => {
     }
     setAdminCredentials(username.trim(), hash);
 
-    setAuthCookie(res, createAdminSession(SESSION_SECONDS), req);
+    setAuthCookie(res, createAdminSession(ADMIN_SESSION_SECONDS), req);
 
     res.json({ message: 'Admin account created' });
   } catch (err) {
@@ -97,7 +97,7 @@ router.post('/login', loginLimiter, async (req, res) => {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
-    setAuthCookie(res, createAdminSession(SESSION_SECONDS), req);
+    setAuthCookie(res, createAdminSession(ADMIN_SESSION_SECONDS), req);
 
     res.json({ message: 'Logged in' });
   } catch (err) {

@@ -10,6 +10,26 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wwm-test-'));
 process.env.DATA_DIR = dataDir;
 process.env.PRESENCE_GRACE_SECONDS = '1000';
 
+// Stand-in for plex.tv. Each PIN logs in as the token it is given in `pins`.
+const pins = {};
+const accounts = {
+  friend: { user: { id: 11, title: 'Friend' }, servers: [{ clientIdentifier: 'srv', provides: 'server', owned: false, accessToken: 'friend-server-token' }] },
+  owner: { user: { id: 1, title: 'Owner' }, servers: [{ clientIdentifier: 'srv', provides: 'server', owned: true }] },
+  stranger: { user: { id: 99, title: 'Stranger' }, servers: [{ clientIdentifier: 'other', provides: 'server', owned: true }] },
+};
+let nextPin = 1;
+const plexTv = http.createServer((req, res) => {
+  const { user, servers } = accounts[req.headers['x-plex-token']] || {};
+  const pin = req.url.match(/^\/pins\/(\d+)/)?.[1];
+  const body = req.method === 'POST' ? { id: nextPin, code: `code${nextPin++}` }
+    : pin ? { authToken: pins[pin] || null }
+    : req.url.startsWith('/user') ? user : servers;
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify(body));
+});
+await new Promise(resolve => plexTv.listen(0, '127.0.0.1', resolve));
+process.env.PLEX_TV_URL = `http://127.0.0.1:${plexTv.address().port}`;
+
 const { httpServer, io } = await import('../src/app.js');
 const db = await import('../src/db/index.js');
 const { likesRequired, evaluateMatch } = await import('../src/services/sessionState.js');
@@ -74,6 +94,7 @@ beforeEach(() => {
 });
 
 after(() => {
+  plexTv.close();
   io.close();
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
@@ -196,12 +217,12 @@ test('a new session is linked from the old one, by its host only', async () => {
   assert.equal(await next(), body.code);
 });
 
-test('strangers see no names; host token needs admin', async () => {
+test('strangers see no names; host token needs the owner', async () => {
   const s = await setup();
   const { body } = await call('GET', s.url);
   assert.deepEqual(Object.keys(body).sort(), ['code', 'status', 'totalMovies', 'userCount']);
   assert.equal((await call('GET', `${s.url}/results`)).status, 403);
-  assert.equal((await call('POST', `${s.url}/host`)).status, 401);
+  assert.equal((await call('POST', `${s.url}/host`)).status, 403);
   assert.equal((await call('POST', `${s.url}/host`, { admin: true })).body.userToken, s.tokens[0]);
 });
 
@@ -280,6 +301,134 @@ test('anonymous logout leaves the admin signed in; devices are independent', asy
   await call('POST', '/api/admin/logout', { headers: { Cookie: other } });
   assert.equal(await loggedIn(other), false);
   assert.equal(await loggedIn(cookie), true);
+});
+
+const cookieFrom = (res, name) =>
+  res.headers.getSetCookie().find(c => c.startsWith(`${name}=`) && !c.startsWith(`${name}=;`))?.split(';')[0];
+
+/** Sign in through the fake plex.tv. Returns the final status and session cookies. */
+async function plexLogin(who) {
+  const start = await call('POST', '/api/account/login', { headers: { Origin: base } });
+  const login = { Cookie: cookieFrom(start, 'watchwithme_login') };
+  const pending = await call('POST', '/api/account/login/check', { headers: login });
+  assert.equal(pending.body.status, 'pending');
+  pins[nextPin - 1] = who;
+  const done = await call('POST', '/api/account/login/check', { headers: login });
+  return {
+    status: done.body.status,
+    authUrl: start.body.authUrl,
+    login,
+    user: cookieFrom(done, 'watchwithme_user'),
+    admin: cookieFrom(done, 'watchwithme_admin'),
+  };
+}
+
+test('people with access to the Plex server can sign in; others cannot', async () => {
+  const friend = await plexLogin('friend');
+  assert.equal(friend.status, 'ok');
+  assert.equal(friend.admin, undefined);
+  assert.ok(decodeURIComponent(friend.authUrl).includes(`forwardUrl=${base}/login`));
+  const me = await call('GET', '/api/account', { headers: { Cookie: friend.user } });
+  assert.deepEqual([me.body.account.isAdmin, me.body.account.name], [false, 'Friend']);
+
+  const replay = await call('POST', '/api/account/login/check', { headers: friend.login });
+  assert.equal(replay.body.status, 'expired', 'a login works once');
+  assert.equal((await call('POST', '/api/account/login/check')).body.status, 'expired', 'needs the browser secret');
+
+  const stranger = await plexLogin('stranger');
+  assert.equal(stranger.status, 'denied');
+  assert.equal(stranger.user, undefined);
+
+  const owner = await plexLogin('owner');
+  assert.ok(owner.admin, 'the server owner becomes admin');
+});
+
+test('sign-in never returns to another site', async () => {
+  const { body } = await call('POST', '/api/account/login', { headers: { Origin: 'https://evil.example' } });
+  assert.ok(!body.authUrl.includes('evil'));
+});
+
+test('users run their own sessions, and nothing else', async () => {
+  const headers = { Cookie: (await plexLogin('friend')).user };
+  const created = await call('POST', '/api/sessions', { headers, body: { adminName: 'Friend' } });
+  assert.equal(created.status, 200);
+
+  const codes = async (h) => (await call('GET', '/api/sessions', { headers: h })).body.sessions.map(s => s.code);
+  assert.deepEqual(await codes(headers), [created.body.code]);
+  assert.ok(!(await codes({ Cookie: cookie })).includes(created.body.code));
+
+  const adminSession = await setup();
+  assert.equal((await call('POST', `/api/sessions/${created.body.code}/host`, { headers })).status, 200);
+  assert.equal((await call('POST', `/api/sessions/${created.body.code}/host`, { admin: true })).status, 403);
+  assert.equal((await call('POST', `${adminSession.url}/host`, { headers })).status, 403);
+
+  assert.equal((await call('GET', '/api/movies/genres', { headers })).status, 200);
+  for (const [method, url] of [
+    ['POST', '/api/movies/sync'], ['POST', '/api/auth/pin'], ['POST', '/api/auth/logout'], ['GET', '/api/account/users'],
+  ]) {
+    assert.equal((await call(method, url, { headers })).status, 401, url);
+  }
+});
+
+test('hide watched uses each person\'s own history', async () => {
+  let up = true;
+  const seen = { 'friend-server-token': [2, 3] };
+  const plex = http.createServer((req, res) => {
+    if (!up) return req.socket.destroy();
+    const watched = seen[req.headers['x-plex-token']] || [];
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ MediaContainer: { Metadata: [1, 2, 3, 4].map(k => ({
+      ratingKey: k, title: `Movie ${k}`, ...(watched.includes(k) && { viewCount: 1 }),
+    })) } }));
+  });
+  await new Promise(resolve => plex.listen(0, '127.0.0.1', resolve));
+  db.updatePlexConfig({ server_url: `http://127.0.0.1:${plex.address().port}` });
+  db.replaceMovies([movie(1, { view_count: 1 }), movie(2), movie(3), movie(4)]); // the admin has seen 1
+  try {
+    const headers = { Cookie: (await plexLogin('friend')).user };
+    const { id } = db.getUsers().find(u => u.name === 'Friend');
+    const expireCache = () => db.getDb().prepare('UPDATE users SET watched_synced_at = 1 WHERE id = ?').run(id);
+    expireCache();
+    const available = async () => (await call('GET', '/api/movies/watched', { headers })).body.available;
+    const filterConfig = { excludeWatched: true };
+    const deck = async (opts) => {
+      const { body } = await call('POST', '/api/sessions', { ...opts, body: { filterConfig } });
+      return JSON.parse(db.getSession(body.code).movie_order).sort();
+    };
+
+    assert.equal(await available(), true);
+    const count = await call('GET', `/api/movies/count?filters=${encodeURIComponent(JSON.stringify(filterConfig))}`, { headers });
+    assert.equal(count.body.count, 2);
+    assert.deepEqual(await deck({ headers }), ['1', '4']);
+    assert.deepEqual(await deck({ admin: true }), ['2', '3', '4']);
+
+    seen['friend-server-token'] = [4];
+    expireCache();
+    await available();
+    assert.deepEqual(await deck({ headers }), ['1', '2', '3'], 'picks up new viewing');
+
+    up = false;
+    expireCache();
+    assert.equal(await available(), true, 'keeps the last copy when Plex is down');
+
+    assert.equal(db.getUser(id).server_token, 'friend-server-token');
+    db.deleteAllUserSessions();
+    assert.equal(db.getUser(id).server_token, null, 'token is forgotten at sign-out');
+  } finally {
+    plex.close();
+  }
+});
+
+test('blocking signs a user out and keeps them out', async () => {
+  const headers = { Cookie: (await plexLogin('friend')).user };
+  const { users } = (await call('GET', '/api/account/users', { admin: true })).body;
+  const { id } = users.find(u => u.name === 'Friend');
+  const setBlocked = (blocked) => call('POST', `/api/account/users/${id}/blocked`, { admin: true, body: { blocked } });
+  await setBlocked(true);
+  assert.equal((await call('GET', '/api/account', { headers })).body.account, null);
+  assert.equal((await plexLogin('friend')).status, 'denied');
+  await setBlocked(false);
+  assert.equal((await plexLogin('friend')).status, 'ok');
 });
 
 test('login limit cannot be dodged with a forged IP header', async () => {

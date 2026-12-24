@@ -7,7 +7,8 @@ import { fileURLToPath } from 'url';
 import { initDatabase } from './db/index.js';
 import { setIo } from './socket/index.js';
 import { setupSocketHandlers } from './socket/handlers.js';
-import { requireAdmin } from './middleware/requireAdmin.js';
+import { requireAccount } from './middleware/account.js';
+import accountRouter from './routes/account.js';
 import adminRouter from './routes/admin.js';
 import authRouter from './routes/auth.js';
 import sessionsRouter from './routes/sessions.js';
@@ -56,7 +57,8 @@ app.use(express.json({ limit: '100kb' }));
 app.use('/api/admin', adminRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/sessions', sessionsRouter);
-app.use('/api/movies', requireAdmin, moviesRouter);
+app.use('/api/account', accountRouter);
+app.use('/api/movies', requireAccount, moviesRouter);
 app.use('/api/proxy', proxyRouter);
 
 // Health check

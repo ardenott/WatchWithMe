@@ -1,8 +1,11 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { PlexSignIn } from '../components/PlexSignIn.jsx';
+import { useApp } from '../context/AppContext.jsx';
 
 export function EnterCodePage() {
   const navigate = useNavigate();
+  const { account, plexConfigured } = useApp();
   const [code, setCode] = useState('');
 
   const submit = (e) => {
@@ -31,7 +34,17 @@ export function EnterCodePage() {
           />
         </div>
         <button className="btn btn-primary btn-lg btn-full" disabled={code.length !== 4}>Continue</button>
-        <Link to="/admin/login" className="btn btn-ghost btn-full" style={{ marginTop: '0.75rem' }}>Host sign in</Link>
+        {!account && (
+          <div className="sign-in-section">
+            {plexConfigured && (
+              <>
+                <p className="lobby-subtitle">Want to start your own session?</p>
+                <PlexSignIn />
+              </>
+            )}
+            <Link to="/admin/login" className="admin-link">Admin sign in</Link>
+          </div>
+        )}
       </form>
     </div>
   );
